@@ -159,7 +159,7 @@ private fun PresetCard(
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(preset.name, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "自定义工作流",
+                    if (preset.isLegacy()) "老预设（点击编辑可改造为分块）" else "自定义工作流",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp
                 )
@@ -177,7 +177,14 @@ private fun PresetCard(
                 }
             }
         }
-        PresetPreview(label = "TAG", value = preset.tag)
+        if (preset.isLegacy()) {
+            PresetPreview(label = "TAG（老格式）", value = preset.tag)
+        } else {
+            PresetPreview(label = "角色", value = preset.characterTags)
+            PresetPreview(label = "服饰", value = preset.clothingTags)
+            PresetPreview(label = "动作", value = preset.actionTags)
+            PresetPreview(label = "构图", value = preset.compositionTags)
+        }
         PresetPreview(label = "ARTIST", value = preset.artist)
         PresetPreview(label = "NEGATIVE", value = preset.negativePrompt)
     }
@@ -213,7 +220,11 @@ private fun PresetEditorDialog(
     onSave: (Preset) -> Unit
 ) {
     var name by remember(preset.id) { mutableStateOf(preset.name) }
-    var tag by remember(preset.id) { mutableStateOf(preset.tag) }
+    // 老预设兼容：如果是老预设，把tag内容加载到角色块
+    var characterTags by remember(preset.id) { mutableStateOf(preset.effectiveCharacterTags()) }
+    var clothingTags by remember(preset.id) { mutableStateOf(preset.clothingTags) }
+    var actionTags by remember(preset.id) { mutableStateOf(preset.actionTags) }
+    var compositionTags by remember(preset.id) { mutableStateOf(preset.compositionTags) }
     var artist by remember(preset.id) { mutableStateOf(preset.artist) }
     var negative by remember(preset.id) { mutableStateOf(preset.negativePrompt) }
 
@@ -225,6 +236,13 @@ private fun PresetEditorDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
+                if (preset.isLegacy()) {
+                    Text(
+                        "这是一个老预设，tag 内容已放入“角色”块。你可以手动将内容分配到对应的分块，保存后即成为新格式预设。",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 12.sp
+                    )
+                }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -235,11 +253,38 @@ private fun PresetEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
-                    value = tag,
-                    onValueChange = { tag = it },
-                    label = { Text("tag / 提示词") },
-                    placeholder = { Text("多个 tag 可以用逗号分隔") },
-                    minLines = 3,
+                    value = characterTags,
+                    onValueChange = { characterTags = it },
+                    label = { Text("角色 tag") },
+                    placeholder = { Text("1girl, silver hair, red eyes") },
+                    minLines = 2,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = clothingTags,
+                    onValueChange = { clothingTags = it },
+                    label = { Text("服饰 tag") },
+                    placeholder = { Text("dress, ribbon, high heels") },
+                    minLines = 2,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = actionTags,
+                    onValueChange = { actionTags = it },
+                    label = { Text("动作 tag") },
+                    placeholder = { Text("standing, looking at viewer") },
+                    minLines = 2,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = compositionTags,
+                    onValueChange = { compositionTags = it },
+                    label = { Text("构图 tag（可选）") },
+                    placeholder = { Text("close-up, from above") },
+                    minLines = 2,
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -270,10 +315,17 @@ private fun PresetEditorDialog(
         },
         confirmButton = {
             Button(onClick = {
+                // 保存时同时更新tag字段为拼接结果（保持向后兼容）
+                val combinedTag = listOf(characterTags, clothingTags, actionTags, compositionTags)
+                    .map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ")
                 onSave(
                     preset.copy(
                         name = name,
-                        tag = tag,
+                        tag = combinedTag,
+                        characterTags = characterTags,
+                        clothingTags = clothingTags,
+                        actionTags = actionTags,
+                        compositionTags = compositionTags,
                         artist = artist,
                         negativePrompt = negative,
                         updatedAt = System.currentTimeMillis()

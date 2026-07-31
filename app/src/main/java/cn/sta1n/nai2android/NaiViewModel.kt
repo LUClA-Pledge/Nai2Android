@@ -25,6 +25,7 @@ enum class AppScreen {
     CREATE,
     GALLERY,
     PRESETS,
+    PLAYGROUND,
     SETTINGS
 }
 
@@ -51,6 +52,8 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
     var generationTasks by mutableStateOf<List<GenerationTask>>(emptyList())
         private set
     var generatedImages by mutableStateOf<List<ImageRecord>>(emptyList())
+        private set
+    var currentBatchImageIds by mutableStateOf<Set<String>>(emptySet())
         private set
     var archivedGeneratedImageIds by mutableStateOf<Set<String>>(emptySet())
         private set
@@ -83,6 +86,10 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var isGalleryActionRunning by mutableStateOf(false)
         private set
+    var stylePresets by mutableStateOf<List<StylePreset>>(emptyList())
+        private set
+    var isStyleLibraryLoading by mutableStateOf(false)
+        private set
 
     private var allGalleryImages: List<ImageRecord> = emptyList()
     private var generationBatchJob: Job? = null
@@ -90,13 +97,20 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
     private var activeGenerationSessionId = 0L
 
     val currentGeneratedImage: ImageRecord?
-        get() = generatedImages.firstOrNull { it.id == selectedGeneratedImageId }
-            ?: generatedImages.firstOrNull()
+        get() {
+            val batchImages = generatedImages.filter { it.id in currentBatchImageIds }
+            return batchImages.firstOrNull { it.id == selectedGeneratedImageId }
+                ?: batchImages.firstOrNull()
+        }
+
+    val currentBatchImages: List<ImageRecord>
+        get() = generatedImages.filter { it.id in currentBatchImageIds }
 
     init {
         viewModelScope.launch {
             loadLocalData()
             loadServiceSettings()
+            loadStyleLibrary()
             if (accessToken.isNotBlank()) refreshBalance()
         }
     }
@@ -168,7 +182,7 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
             screen = AppScreen.SETTINGS
             return
         }
-        if (form.prompt.isBlank()) {
+        if (form.combinedPrompt().isBlank()) {
             statusMessage = "提示词不能为空"
             return
         }
@@ -183,6 +197,7 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
             GenerationTask(id = UUID.randomUUID().toString(), ordinal = index + 1)
         }
         generationTasks = tasks
+        currentBatchImageIds = emptySet()
         isGenerating = true
         statusMessage = "正在提交 ${tasks.size} 个生成任务……"
 
@@ -365,15 +380,20 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
                 id = imageId,
                 localUri = previewUri.toString(),
                 createdAt = System.currentTimeMillis(),
-                prompt = requestForm.prompt.trim(),
+                prompt = requestForm.combinedPrompt().trim(),
                 archiveTags = defaultArchiveTags(requestForm),
                 artist = requestForm.artist.trim(),
                 negativePrompt = requestForm.negativePrompt.trim(),
                 presetName = requestForm.presetName,
                 favorite = false,
-                generation = requestForm.toGenerationMetadata(model)
+                generation = requestForm.toGenerationMetadata(model),
+                characterTags = requestForm.characterTags.trim(),
+                clothingTags = requestForm.clothingTags.trim(),
+                actionTags = requestForm.actionTags.trim(),
+                compositionTags = requestForm.compositionTags.trim()
             )
             generatedImages = listOf(record) + generatedImages
+            currentBatchImageIds = currentBatchImageIds + record.id
             selectedGeneratedImageId = record.id
             updateGenerationTask(sessionId, task.id) {
                 it.copy(state = GenerationTaskState.COMPLETED, progress = 100)
@@ -523,6 +543,83 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun reuseInCreation(image: ImageRecord) {
+        // 新记录：恢复四块；老记录：整段放角色块
+        if (image.hasBlockTags()) {
+            form = form.copy(
+                characterTags = image.characterTags,
+                clothingTags = image.clothingTags,
+                actionTags = image.actionTags,
+                compositionTags = image.compositionTags,
+                archiveTags = image.archiveTags.joinToString(", "),
+                artist = image.artist,
+                negativePrompt = image.negativePrompt,
+                presetName = ""
+            )
+        } else {
+            form = form.copy(
+                characterTags = image.prompt,
+                clothingTags = "",
+                actionTags = "",
+                compositionTags = "",
+                archiveTags = image.archiveTags.joinToString(", "),
+                artist = image.artist,
+                negativePrompt = image.negativePrompt,
+                presetName = ""
+            )
+        }
+        // 回填生成参数
+        if (!image.generation.isEmpty()) {
+            form = form.copy(
+                size = image.generation.size.ifBlank { form.size },
+                steps = if (image.generation.steps > 0) image.generation.steps else form.steps,
+                scale = if (image.generation.scale > 0) image.generation.scale else form.scale,
+                cfg = image.generation.cfg,
+                sampler = image.generation.sampler.ifBlank { form.sampler }
+            )
+        }
+        screen = AppScreen.CREATE
+        statusMessage = "已将提示词、归档tag和生成参数复用到创作页"
+    }
+
+    fun loadStyleLibrary() {
+        if (isStyleLibraryLoading) return
+        viewModelScope.launch {
+            isStyleLibraryLoading = true
+            val context = getApplication<Application>()
+            val local = withContext(Dispatchers.IO) { StyleLibraryClient.loadFromLocal(context) }
+            if (local.isNotEmpty()) stylePresets = local
+            val remote = StyleLibraryClient.fetchStyles()
+            if (remote.isNotEmpty()) {
+                val merged = StyleLibraryClient.mergeStyles(stylePresets, remote)
+                if (merged.size != stylePresets.size) {
+                    stylePresets = merged
+                    withContext(Dispatchers.IO) { StyleLibraryClient.saveToLocal(context, merged) }
+                } else if (local.isEmpty()) {
+                    stylePresets = merged
+                    withContext(Dispatchers.IO) { StyleLibraryClient.saveToLocal(context, merged) }
+                }
+            }
+            isStyleLibraryLoading = false
+        }
+    }
+
+    fun applyStylePreset(style: StylePreset) {
+        form = form.copy(
+            artist = style.artistPrompt,
+            negativePrompt = style.negativePrompt,
+            steps = style.steps,
+            scale = style.scale,
+            cfg = style.cfg,
+            sampler = style.sampler,
+            presetName = ""
+        )
+        if (style.positivePrompt.isNotBlank() && style.positivePrompt != "随便") {
+            form = form.copy(characterTags = style.positivePrompt)
+        }
+        statusMessage = "已套用风格：${style.name}"
+    }
+
     fun updateImageTags(image: ImageRecord, rawTags: String) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
@@ -587,6 +684,48 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
             createdAt = now,
             updatedAt = now
         )
+    }
+
+    var isDataTransferRunning by mutableStateOf(false)
+        private set
+
+    fun exportAllData(outputUri: Uri) {
+        viewModelScope.launch {
+            isDataTransferRunning = true
+            try {
+                withContext(Dispatchers.IO) { database.checkpointForExport() }
+                val context = getApplication<Application>()
+                val result = context.contentResolver.openOutputStream(outputUri)?.use { out ->
+                    DataTransfer.exportAll(context, out)
+                } ?: "无法创建输出文件"
+                statusMessage = result
+            } catch (e: Exception) {
+                statusMessage = "导出失败：${e.message.orEmpty()}"
+            } finally {
+                isDataTransferRunning = false
+            }
+        }
+    }
+
+    fun importAllData(inputUri: Uri) {
+        viewModelScope.launch {
+            isDataTransferRunning = true
+            try {
+                val context = getApplication<Application>()
+                // 先关闭数据库连接
+                withContext(Dispatchers.IO) { database.closeForImport() }
+                val result = context.contentResolver.openInputStream(inputUri)?.use { input ->
+                    DataTransfer.importAll(context, input)
+                } ?: "无法读取文件"
+                // 重新加载数据
+                loadLocalData()
+                statusMessage = result
+            } catch (e: Exception) {
+                statusMessage = "导入失败：${e.message.orEmpty()}"
+            } finally {
+                isDataTransferRunning = false
+            }
+        }
     }
 
     private suspend fun loadLocalData() {

@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -31,11 +32,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.remember
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.collect
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NaiApp(viewModel: NaiViewModel) {
+    val gptViewModel: GptViewModel = viewModel()
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
         viewModel.notifications.collect { message ->
@@ -88,6 +91,7 @@ fun NaiApp(viewModel: NaiViewModel) {
             ) {
                 NavigationItem(AppScreen.CREATE, "创作", Icons.Filled.AutoAwesome, viewModel, Modifier.weight(1f))
                 NavigationItem(AppScreen.GALLERY, "图库", Icons.Filled.Collections, viewModel, Modifier.weight(1f))
+                NavigationItem(AppScreen.PLAYGROUND, "GPT", Icons.Filled.Palette, viewModel, Modifier.weight(1f))
                 NavigationItem(AppScreen.PRESETS, "预设", Icons.Filled.Tune, viewModel, Modifier.weight(1f))
                 NavigationItem(AppScreen.SETTINGS, "设置", Icons.Filled.Settings, viewModel, Modifier.weight(1f))
             }
@@ -99,6 +103,7 @@ fun NaiApp(viewModel: NaiViewModel) {
         when (viewModel.screen) {
             AppScreen.CREATE -> CreateScreen(viewModel, contentModifier)
             AppScreen.GALLERY -> GalleryScreen(viewModel, contentModifier)
+            AppScreen.PLAYGROUND -> GptPlaygroundScreen(gptViewModel, contentModifier)
             AppScreen.PRESETS -> PresetsScreen(viewModel, contentModifier)
             AppScreen.SETTINGS -> SettingsScreen(viewModel, contentModifier)
         }
@@ -156,6 +161,7 @@ private fun NavigationItem(
 private fun screenTitle(screen: AppScreen): String = when (screen) {
     AppScreen.CREATE -> "Nai2 Studio"
     AppScreen.GALLERY -> "应用图库"
+    AppScreen.PLAYGROUND -> "GPT Image"
     AppScreen.PRESETS -> "我的预设"
     AppScreen.SETTINGS -> "连接设置"
 }

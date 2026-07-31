@@ -14,7 +14,11 @@ data class ImageRecord(
     val favorite: Boolean,
     val savedToDevice: Boolean = false,
     val exportCount: Int = 0,
-    val generation: GenerationMetadata = GenerationMetadata()
+    val generation: GenerationMetadata = GenerationMetadata(),
+    val characterTags: String = "",
+    val clothingTags: String = "",
+    val actionTags: String = "",
+    val compositionTags: String = ""
 ) {
     fun matchesArchiveTag(tag: String): Boolean = archiveTags.any {
         it.trim().equals(tag.trim(), ignoreCase = true)
@@ -22,6 +26,10 @@ data class ImageRecord(
 
     fun isSavedToSystemGallery(): Boolean =
         exportCount > 0 || savedToDevice || localUri.startsWith("content://")
+
+    /** 是否有分块tag数据（新记录才有） */
+    fun hasBlockTags(): Boolean = characterTags.isNotBlank() || clothingTags.isNotBlank() ||
+        actionTags.isNotBlank() || compositionTags.isNotBlank()
 }
 
 data class GenerationMetadata(
@@ -65,15 +73,34 @@ data class GenerationTask(
 data class Preset(
     val id: String,
     val name: String,
-    val tag: String,
+    val tag: String = "",
+    val characterTags: String = "",
+    val clothingTags: String = "",
+    val actionTags: String = "",
+    val compositionTags: String = "",
     val artist: String,
     val negativePrompt: String,
     val createdAt: Long,
     val updatedAt: Long
-)
+) {
+    /** 兼容老预设：如果四块都为空但tag有值，说明是老预设 */
+    fun isLegacy(): Boolean = characterTags.isBlank() && clothingTags.isBlank() &&
+        actionTags.isBlank() && compositionTags.isBlank() && tag.isNotBlank()
+
+    /** 获取有效的角色块内容（老预设fallback到tag） */
+    fun effectiveCharacterTags(): String = characterTags.ifBlank { if (isLegacy()) tag else "" }
+
+    /** 拼接四块为完整tag（用于发送和显示） */
+    fun combinedTag(): String = listOf(
+        effectiveCharacterTags(), clothingTags, actionTags, compositionTags
+    ).map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ")
+}
 
 data class GenerationForm(
-    val prompt: String = "",
+    val characterTags: String = "",
+    val clothingTags: String = "",
+    val actionTags: String = "",
+    val compositionTags: String = "",
     val archiveTags: String = "",
     val artist: String = "",
     val negativePrompt: String = "",
@@ -84,7 +111,13 @@ data class GenerationForm(
     val sampler: String = "k_dpmpp_2m_sde",
     val batchCount: Int = 1,
     val presetName: String = ""
-)
+) {
+    /** 拼接四个分块为最终提示词，跳过空块 */
+    fun combinedPrompt(): String = listOf(characterTags, clothingTags, actionTags, compositionTags)
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .joinToString(", ")
+}
 
 data class JobPayload(
     val token: String,
@@ -152,7 +185,10 @@ fun generationCostForSize(size: String): Int = when (size) {
 fun GenerationForm.normalizedBatchCount(): Int = batchCount.coerceIn(1, MAX_CONCURRENT_GENERATIONS)
 
 fun GenerationForm.applyPreset(preset: Preset): GenerationForm = copy(
-    prompt = preset.tag,
+    characterTags = preset.effectiveCharacterTags(),
+    clothingTags = preset.clothingTags,
+    actionTags = preset.actionTags,
+    compositionTags = preset.compositionTags,
     archiveTags = preset.name,
     artist = preset.artist,
     negativePrompt = preset.negativePrompt,
@@ -178,7 +214,7 @@ fun GenerationForm.toJobPayload(
     val metadata = toGenerationMetadata(model)
     return JobPayload(
         token = token,
-        tag = prompt.trim(),
+        tag = combinedPrompt().trim(),
         model = metadata.model,
         artist = artist.trim(),
         size = metadata.size,
@@ -196,9 +232,51 @@ fun GenerationForm.toJobPayload(
 fun defaultArchiveTags(form: GenerationForm): List<String> {
     val explicit = normalizeArchiveTags(form.archiveTags)
     if (explicit.isNotEmpty()) return explicit
-    val presetTag = normalizeArchiveTags(form.prompt).firstOrNull()
+    val presetTag = normalizeArchiveTags(form.combinedPrompt()).firstOrNull()
     return listOfNotNull(form.presetName.trim().takeIf(String::isNotEmpty), presetTag)
         .distinctBy { it.lowercase(Locale.ROOT) }
 }
 
 const val MAX_CONCURRENT_GENERATIONS = 4
+
+/** 记录本次运行期间发送给 NAI 的所有请求体（内存存储，进程结束后自动清除） */
+data class RequestLogEntry(
+    val timestamp: Long,
+    val body: String
+)
+
+object RequestLogger {
+    private val _logs = mutableListOf<RequestLogEntry>()
+    val logs: List<RequestLogEntry> get() = _logs.toList()
+
+    fun log(jsonBody: String) {
+        _logs.add(0, RequestLogEntry(timestamp = System.currentTimeMillis(), body = jsonBody))
+    }
+
+    fun clear() {
+        _logs.clear()
+    }
+}
+
+/** 根据当前表单即时生成将要发送的请求体 JSON（用于预览，token 由调用方传入） */
+fun GenerationForm.buildRequestPreview(
+    token: String,
+    model: String = "nai-diffusion-4-5-full"
+): String {
+    val payload = toJobPayload(token = token, model = model)
+    return org.json.JSONObject()
+        .put("token", payload.token)
+        .put("tag", payload.tag)
+        .put("model", payload.model)
+        .put("artist", payload.artist)
+        .put("size", payload.size)
+        .put("cost", payload.cost)
+        .put("steps", payload.steps)
+        .put("scale", payload.scale)
+        .put("cfg", payload.cfg)
+        .put("sampler", payload.sampler)
+        .put("negative", payload.negative)
+        .put("nocache", payload.nocache)
+        .put("noise_schedule", payload.noiseSchedule)
+        .toString(2)
+}

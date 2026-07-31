@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,14 +29,26 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -51,7 +64,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -60,25 +76,34 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
 fun GalleryScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
-    var selectedImage by remember { mutableStateOf<ImageRecord?>(null) }
+    var selectedIndex by remember { mutableIntStateOf(-1) }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
+    var fullScreenIndex by remember { mutableIntStateOf(-1) }
+    var columnCount by remember { mutableIntStateOf(2) }
     val resolver = LocalContext.current.contentResolver
+    val images = viewModel.galleryImages
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(150.dp),
+        columns = GridCells.Fixed(columnCount),
         modifier = modifier,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(if (columnCount <= 2) 14.dp else 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (columnCount <= 2) 12.dp else 6.dp)
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Row(
@@ -117,49 +142,90 @@ fun GalleryScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
         }
 
         item(span = { GridItemSpan(maxLineSpan) }) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    FilterChip(
-                        selected = viewModel.sortOrder == SortOrder.NEWEST_FIRST,
-                        onClick = { viewModel.updateSortOrder(SortOrder.NEWEST_FIRST) },
-                        label = { Text("最新在前") }
-                    )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item {
+                        FilterChip(
+                            selected = viewModel.sortOrder == SortOrder.NEWEST_FIRST,
+                            onClick = { viewModel.updateSortOrder(SortOrder.NEWEST_FIRST) },
+                            label = { Text("最新在前") }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = viewModel.sortOrder == SortOrder.OLDEST_FIRST,
+                            onClick = { viewModel.updateSortOrder(SortOrder.OLDEST_FIRST) },
+                            label = { Text("最早在前") }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = viewModel.favoriteOnly,
+                            onClick = { viewModel.updateFavoriteOnly(!viewModel.favoriteOnly) },
+                            leadingIcon = {
+                                Icon(
+                                    if (viewModel.favoriteOnly) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                    contentDescription = null
+                                )
+                            },
+                            label = { Text("只看收藏") }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = viewModel.gallerySelectionMode,
+                            onClick = {
+                                if (viewModel.gallerySelectionMode) {
+                                    viewModel.exitGallerySelectionMode()
+                                } else {
+                                    viewModel.enterGallerySelectionMode()
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Filled.SelectAll, contentDescription = null)
+                            },
+                            label = { Text("选择图片") }
+                        )
+                    }
                 }
-                item {
-                    FilterChip(
-                        selected = viewModel.sortOrder == SortOrder.OLDEST_FIRST,
-                        onClick = { viewModel.updateSortOrder(SortOrder.OLDEST_FIRST) },
-                        label = { Text("最早在前") }
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = viewModel.favoriteOnly,
-                        onClick = { viewModel.updateFavoriteOnly(!viewModel.favoriteOnly) },
-                        leadingIcon = {
-                            Icon(
-                                if (viewModel.favoriteOnly) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                contentDescription = null
-                            )
-                        },
-                        label = { Text("只看收藏") }
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = viewModel.gallerySelectionMode,
-                        onClick = {
-                            if (viewModel.gallerySelectionMode) {
-                                viewModel.exitGallerySelectionMode()
-                            } else {
-                                viewModel.enterGallerySelectionMode()
-                            }
-                        },
-                        leadingIcon = {
-                            Icon(Icons.Filled.SelectAll, contentDescription = null)
-                        },
-                        label = { Text("选择图片") }
-                    )
+                // 列数调节
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        IconButton(
+                            onClick = { columnCount = (columnCount - 1).coerceAtLeast(2) },
+                            modifier = Modifier.size(28.dp),
+                            enabled = columnCount > 2
+                        ) {
+                            Icon(Icons.Filled.Remove, contentDescription = "减少列数", modifier = Modifier.size(16.dp))
+                        }
+                        Text(
+                            "$columnCount 列",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        IconButton(
+                            onClick = { columnCount = (columnCount + 1).coerceAtMost(5) },
+                            modifier = Modifier.size(28.dp),
+                            enabled = columnCount < 5
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = "增加列数", modifier = Modifier.size(16.dp))
+                        }
+                    }
                 }
             }
         }
@@ -228,14 +294,21 @@ fun GalleryScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
                 }
             }
         } else {
-            gridItems(viewModel.galleryImages, key = { it.id }) { image ->
+            gridItems(images, key = { it.id }) { image ->
+                val index = images.indexOf(image)
                 GalleryTile(
                     image = image,
                     resolver = resolver,
                     selectionMode = viewModel.gallerySelectionMode,
                     selected = image.id in viewModel.gallerySelection.ids,
-                    onClick = { selectedImage = image },
+                    compact = columnCount >= 3,
+                    tileHeight = if (columnCount <= 2) 190.dp else if (columnCount == 3) 140.dp else if (columnCount == 4) 110.dp else 90.dp,
+                    onClick = { selectedIndex = index },
                     onToggleSelection = { viewModel.toggleGallerySelection(image) },
+                    onLongPress = {
+                        if (!viewModel.gallerySelectionMode) viewModel.enterGallerySelectionMode()
+                        if (image.id !in viewModel.gallerySelection.ids) viewModel.toggleGallerySelection(image)
+                    },
                     onToggleFavorite = { viewModel.toggleFavorite(image) }
                 )
             }
@@ -243,17 +316,35 @@ fun GalleryScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
         item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(8.dp)) }
     }
 
-    selectedImage?.let { image ->
+    if (selectedIndex in images.indices) {
         ImageDetailDialog(
-            image = image,
+            image = images[selectedIndex],
+            images = images,
+            currentIndex = selectedIndex,
             resolver = resolver,
-            onDismiss = { selectedImage = null },
-            onToggleFavorite = { viewModel.toggleFavorite(image) },
-            onSaveTags = { rawTags -> viewModel.updateImageTags(image, rawTags) },
+            onDismiss = { selectedIndex = -1 },
+            onNavigate = { selectedIndex = it },
+            onToggleFavorite = { viewModel.toggleFavorite(images[selectedIndex]) },
+            onSaveTags = { rawTags -> viewModel.updateImageTags(images[selectedIndex], rawTags) },
             onSaveToDevice = {
-                viewModel.saveImageToDevice(image)
-                selectedImage = null
-            }
+                viewModel.saveImageToDevice(images[selectedIndex])
+                selectedIndex = -1
+            },
+            onReuseInCreation = {
+                viewModel.reuseInCreation(images[selectedIndex])
+                selectedIndex = -1
+            },
+            onFullScreen = { fullScreenIndex = selectedIndex; selectedIndex = -1 }
+        )
+    }
+
+    if (fullScreenIndex in images.indices) {
+        FullScreenImageViewer(
+            images = images,
+            initialIndex = fullScreenIndex,
+            resolver = resolver,
+            onDismiss = { selectedIndex = fullScreenIndex; fullScreenIndex = -1 },
+            onIndexChange = { fullScreenIndex = it }
         )
     }
 
@@ -368,28 +459,35 @@ private fun EmptyGalleryState() {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GalleryTile(
     image: ImageRecord,
     resolver: ContentResolver,
     selectionMode: Boolean,
     selected: Boolean,
+    compact: Boolean = false,
+    tileHeight: androidx.compose.ui.unit.Dp = 190.dp,
     onClick: () -> Unit,
     onToggleSelection: () -> Unit,
+    onLongPress: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = if (selectionMode) onToggleSelection else onClick),
-        shape = RoundedCornerShape(20.dp),
+            .combinedClickable(
+                onClick = if (selectionMode) onToggleSelection else onClick,
+                onLongClick = onLongPress
+            ),
+        shape = RoundedCornerShape(if (compact) 12.dp else 20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(190.dp)
+                    .height(tileHeight)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 LocalImage(
@@ -422,59 +520,64 @@ private fun GalleryTile(
                         }
                     }
                 }
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp),
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.82f)
-                ) {
-                    IconButton(onClick = onToggleFavorite) {
-                        Icon(
-                            if (image.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            contentDescription = if (image.favorite) "取消收藏" else "收藏",
-                            tint = if (image.favorite) {
-                                MaterialTheme.colorScheme.secondary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
-                        )
+                if (!compact) {
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.82f)
+                    ) {
+                        IconButton(onClick = onToggleFavorite) {
+                            Icon(
+                                if (image.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                contentDescription = if (image.favorite) "取消收藏" else "收藏",
+                                tint = if (image.favorite) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                        }
                     }
                 }
             }
             Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 6.dp else 11.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 6.dp)
             ) {
                 Text(
                     image.archiveTags.firstOrNull() ?: "未分类",
                     maxLines = 1,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = if (compact) 12.sp else 14.sp
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Filled.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = if (image.isSavedToSystemGallery()) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                    Text(
-                        if (image.isSavedToSystemGallery()) {
-                            "已导出 ${image.exportCount.coerceAtLeast(1)} 次"
-                        } else {
-                            "仅存应用图库"
-                        },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 11.sp,
-                        maxLines = 1
-                    )
+                if (!compact) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = if (image.isSavedToSystemGallery()) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                        Text(
+                            if (image.isSavedToSystemGallery()) {
+                                "已导出 ${image.exportCount.coerceAtLeast(1)} 次"
+                            } else {
+                                "仅存应用图库"
+                            },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.sp,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -541,28 +644,46 @@ internal fun LocalImage(
 @Composable
 private fun ImageDetailDialog(
     image: ImageRecord,
+    images: List<ImageRecord>,
+    currentIndex: Int,
     resolver: ContentResolver,
     onDismiss: () -> Unit,
+    onNavigate: (Int) -> Unit,
     onToggleFavorite: () -> Unit,
     onSaveTags: (String) -> Unit,
-    onSaveToDevice: () -> Unit
+    onSaveToDevice: () -> Unit,
+    onReuseInCreation: () -> Unit,
+    onFullScreen: () -> Unit
 ) {
     var tags by remember(image.id) { mutableStateOf(archiveTagsText(image.archiveTags)) }
+    val hasPrev = currentIndex > 0
+    val hasNext = currentIndex < images.size - 1
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("图片详情", fontWeight = FontWeight.Bold)
-                if (image.favorite) {
-                    Icon(
-                        Icons.Filled.Favorite,
-                        contentDescription = "已收藏",
-                        tint = MaterialTheme.colorScheme.secondary
-                    )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("图片详情", fontWeight = FontWeight.Bold)
+                    if (image.favorite) {
+                        Icon(
+                            Icons.Filled.Favorite,
+                            contentDescription = "已收藏",
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                    }
                 }
+                Text(
+                    "${currentIndex + 1} / ${images.size}",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
             }
         },
         text = {
@@ -570,15 +691,45 @@ private fun ImageDetailDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                LocalImage(
-                    uri = image.localUri,
-                    resolver = resolver,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    preserveAspectRatio = true
-                )
+                // Image with navigation arrows
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    LocalImage(
+                        uri = image.localUri,
+                        resolver = resolver,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable { onFullScreen() },
+                        preserveAspectRatio = true
+                    )
+                    if (hasPrev) {
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(4.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.background.copy(alpha = 0.7f)
+                        ) {
+                            IconButton(onClick = { onNavigate(currentIndex - 1) }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "上一张")
+                            }
+                        }
+                    }
+                    if (hasNext) {
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(4.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.background.copy(alpha = 0.7f)
+                        ) {
+                            IconButton(onClick = { onNavigate(currentIndex + 1) }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "下一张")
+                            }
+                        }
+                    }
+                }
                 if (image.isSavedToSystemGallery()) {
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer,
@@ -603,13 +754,23 @@ private fun ImageDetailDialog(
                         }
                     }
                 }
-                Button(
-                    onClick = onSaveToDevice,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Filled.Download, contentDescription = null)
-                    Spacer(Modifier.size(8.dp))
-                    Text(if (image.exportCount > 0) "再次导出到系统相册" else "导出到系统相册")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onSaveToDevice,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null)
+                        Spacer(Modifier.size(6.dp))
+                        Text(if (image.exportCount > 0) "再次导出" else "导出")
+                    }
+                    OutlinedButton(
+                        onClick = onReuseInCreation,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = null)
+                        Spacer(Modifier.size(6.dp))
+                        Text("复用到创作")
+                    }
                 }
                 OutlinedTextField(
                     value = tags,
@@ -620,7 +781,14 @@ private fun ImageDetailDialog(
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth()
                 )
-                DetailText("Prompt", image.prompt)
+                if (image.hasBlockTags()) {
+                    if (image.characterTags.isNotBlank()) DetailText("角色", image.characterTags)
+                    if (image.clothingTags.isNotBlank()) DetailText("服饰", image.clothingTags)
+                    if (image.actionTags.isNotBlank()) DetailText("动作", image.actionTags)
+                    if (image.compositionTags.isNotBlank()) DetailText("构图", image.compositionTags)
+                } else {
+                    DetailText("Prompt", image.prompt)
+                }
                 if (image.presetName.isNotBlank()) DetailText("预设", image.presetName)
                 if (image.artist.isNotBlank()) DetailText("Artist", image.artist)
                 if (image.negativePrompt.isNotBlank()) DetailText("反向提示词", image.negativePrompt)
@@ -659,6 +827,180 @@ private fun ImageDetailDialog(
 private fun DetailText(label: String, value: String) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(label, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        Text(value, maxLines = 6, fontSize = 13.sp)
+        SelectionContainer {
+            Text(value, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun FullScreenImageViewer(
+    images: List<ImageRecord>,
+    initialIndex: Int,
+    resolver: ContentResolver,
+    onDismiss: () -> Unit,
+    onIndexChange: (Int) -> Unit
+) {
+    var currentIndex by remember { mutableIntStateOf(initialIndex) }
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    var offsetY by remember { mutableFloatStateOf(0f) }
+    var showControls by remember { mutableStateOf(true) }
+    var dragAccum by remember { mutableFloatStateOf(0f) }
+    val density = LocalDensity.current
+    val swipeThreshold = with(density) { 80.dp.toPx() }
+
+    fun resetTransform() {
+        scale = 1f
+        offsetX = 0f
+        offsetY = 0f
+    }
+
+    fun goTo(index: Int) {
+        if (index in images.indices) {
+            resetTransform()
+            dragAccum = 0f
+            currentIndex = index
+            onIndexChange(index)
+        }
+    }
+
+    // Auto-hide controls after 3s
+    LaunchedEffect(showControls, currentIndex) {
+        if (showControls) {
+            delay(3000)
+            showControls = false
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(androidx.compose.ui.graphics.Color.Black)
+                .pointerInput(currentIndex) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        scale = (scale * zoom).coerceIn(1f, 5f)
+                        if (scale > 1f) {
+                            offsetX += pan.x
+                            offsetY += pan.y
+                        } else {
+                            offsetX = 0f
+                            offsetY = 0f
+                        }
+                    }
+                }
+                .pointerInput(currentIndex, scale) {
+                    if (scale <= 1f) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { dragAccum = 0f },
+                            onHorizontalDrag = { _, dragAmount -> dragAccum += dragAmount },
+                            onDragEnd = {
+                                when {
+                                    dragAccum > swipeThreshold -> goTo(currentIndex - 1)
+                                    dragAccum < -swipeThreshold -> goTo(currentIndex + 1)
+                                }
+                                dragAccum = 0f
+                            }
+                        )
+                    }
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { showControls = !showControls }
+        ) {
+            // Image
+            val image = images[currentIndex]
+            val bitmap by produceState<Bitmap?>(initialValue = null, key1 = image.localUri) {
+                value = withContext(galleryImageDecodeDispatcher) {
+                    runCatching {
+                        decodeGalleryBitmap(Uri.parse(image.localUri), resolver)
+                    }.getOrNull()
+                }
+            }
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap!!.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer(
+                            scaleX = scale,
+                            scaleY = scale,
+                            translationX = offsetX,
+                            translationY = offsetY
+                        )
+                )
+            }
+
+            // Top bar (auto-hide)
+            if (showControls) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${currentIndex + 1} / ${images.size}",
+                        color = androidx.compose.ui.graphics.Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "关闭",
+                            tint = androidx.compose.ui.graphics.Color.White
+                        )
+                    }
+                }
+
+                // Left arrow
+                if (currentIndex > 0) {
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(8.dp),
+                        shape = CircleShape,
+                        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.5f)
+                    ) {
+                        IconButton(onClick = { goTo(currentIndex - 1) }) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "上一张",
+                                tint = androidx.compose.ui.graphics.Color.White
+                            )
+                        }
+                    }
+                }
+
+                // Right arrow
+                if (currentIndex < images.size - 1) {
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(8.dp),
+                        shape = CircleShape,
+                        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.5f)
+                    ) {
+                        IconButton(onClick = { goTo(currentIndex + 1) }) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = "下一张",
+                                tint = androidx.compose.ui.graphics.Color.White
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

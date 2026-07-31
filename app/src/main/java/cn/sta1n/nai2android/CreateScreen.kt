@@ -1,7 +1,12 @@
 package cn.sta1n.nai2android
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentResolver
+import android.content.Context
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,18 +15,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
+import coil.compose.AsyncImage
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -32,18 +42,24 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.layout.width
 
 internal const val CREATE_MULTILINE_FIELD_MAX_LINES = 4
 
@@ -54,6 +70,7 @@ internal fun createMultilineFieldMaxLines(minLines: Int): Int =
 fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
     val form = viewModel.form
     val resolver = LocalContext.current.contentResolver
+    var showRequestPreview by remember { mutableStateOf(false) }
     LazyColumn(
         modifier = modifier.imePadding(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -105,17 +122,96 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
             }
         }
 
+        if (viewModel.stylePresets.isNotEmpty()) {
+            item {
+                StudioCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text("风格库", fontWeight = FontWeight.Bold)
+                        Text(
+                            "来自 luoheyan.xyz 的社区风格预设，点击一键套用",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Text(
+                        "${viewModel.stylePresets.size} 个",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    viewModel.stylePresets.forEach { style ->
+                        Column(
+                            modifier = Modifier
+                                .width(100.dp)
+                                .clickable { viewModel.applyStylePreset(style) },
+                            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            AsyncImage(
+                                model = style.imageUrl,
+                                contentDescription = style.name,
+                                modifier = Modifier
+                                    .size(100.dp)
+                                    .clip(RoundedCornerShape(10.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                            Text(
+                                style.name,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+                }
+            }
+        } else if (viewModel.isStyleLibraryLoading) {
+            item {
+                StudioCard {
+                    Text("正在加载风格库…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                }
+            }
+        }
+
         item {
             StudioCard {
-            StudioSectionHeader("01", "画面描述", "先写清楚你想看到什么")
-            MultilineField(
-                label = "提示词 / NAI tag",
-                value = form.prompt,
-                onValueChange = { value -> viewModel.updateForm { it.copy(prompt = value) } },
-                placeholder = "1girl, solo, rain, neon street",
-                minLines = 4
+            StudioSectionHeader("01", "画面描述", "分块填写 tag，发送时自动拼接")
+            TagBlockField(
+                label = "角色",
+                value = form.characterTags,
+                onValueChange = { value -> viewModel.updateForm { it.copy(characterTags = value) } },
+                placeholder = "1girl, silver hair, red eyes"
             )
-            FieldHint("这个内容会直接发送给 Nai2API，逗号和换行都可以继续追加。")
+            TagBlockField(
+                label = "服饰",
+                value = form.clothingTags,
+                onValueChange = { value -> viewModel.updateForm { it.copy(clothingTags = value) } },
+                placeholder = "dress, ribbon, high heels"
+            )
+            TagBlockField(
+                label = "动作",
+                value = form.actionTags,
+                onValueChange = { value -> viewModel.updateForm { it.copy(actionTags = value) } },
+                placeholder = "standing, looking at viewer, wind"
+            )
+            TagBlockField(
+                label = "构图（可选）",
+                value = form.compositionTags,
+                onValueChange = { value -> viewModel.updateForm { it.copy(compositionTags = value) } },
+                placeholder = "close-up, from above, depth of field"
+            )
+            FieldHint("发送时会把非空块用逗号拼接。空块会被自动跳过。")
             MultilineField(
                 label = "图库归档 tag",
                 value = form.archiveTags,
@@ -124,6 +220,14 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
                 minLines = 2
             )
             FieldHint("只用于 App 内分类和筛选，不会改变生图提示词。")
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "▶ 查看即将发送的请求体",
+                color = MaterialTheme.colorScheme.primary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.clickable { showRequestPreview = true }
+            )
             }
         }
 
@@ -213,17 +317,10 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
                 ),
                 onValueChange = { value -> viewModel.updateForm { it.copy(sampler = value) } }
             )
-            ConcurrentCountSelector(
+            ConcurrentCountSlider(
                 count = form.normalizedBatchCount(),
-                onDecrease = {
-                    viewModel.updateForm { current ->
-                        current.copy(batchCount = (current.batchCount - 1).coerceAtLeast(1))
-                    }
-                },
-                onIncrease = {
-                    viewModel.updateForm { current ->
-                        current.copy(batchCount = (current.batchCount + 1).coerceAtMost(MAX_CONCURRENT_GENERATIONS))
-                    }
+                onCountChange = { value ->
+                    viewModel.updateForm { it.copy(batchCount = value) }
                 }
             )
             }
@@ -239,7 +336,7 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
             item {
                 CurrentGenerationPreview(
                     image = image,
-                    images = viewModel.generatedImages,
+                    images = viewModel.currentBatchImages,
                     archived = viewModel.isGeneratedImageArchived(image),
                     actionRunning = viewModel.isGeneratedImageActionRunning,
                     resolver = resolver,
@@ -298,29 +395,58 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
         }
         item { Spacer(Modifier.height(8.dp)) }
     }
+
+    if (showRequestPreview) {
+        val previewJson = remember(form, viewModel.accessToken, viewModel.serviceSettings) {
+            form.buildRequestPreview(
+                token = viewModel.accessToken.ifBlank { "（未设置密钥）" },
+                model = viewModel.serviceSettings?.defaultModel ?: "nai-diffusion-4-5-full"
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { showRequestPreview = false },
+            confirmButton = {
+                OutlinedButton(onClick = { showRequestPreview = false }) { Text("关闭") }
+            },
+            title = { Text("请求体预览", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        previewJson,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        )
+    }
 }
 
 @Composable
-private fun ConcurrentCountSelector(
+private fun ConcurrentCountSlider(
     count: Int,
-    onDecrease: () -> Unit,
-    onIncrease: () -> Unit
+    onCountChange: (Int) -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-    ) {
-        Text("并发数量", fontWeight = FontWeight.SemiBold)
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            IconButton(onClick = onDecrease, enabled = count > 1) {
-                Icon(Icons.Filled.Remove, contentDescription = "减少并发数量")
-            }
-            Text("$count 张", fontWeight = FontWeight.Bold)
-            IconButton(onClick = onIncrease, enabled = count < MAX_CONCURRENT_GENERATIONS) {
-                Icon(Icons.Filled.Add, contentDescription = "增加并发数量")
-            }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+            Text("并发数量", fontWeight = FontWeight.SemiBold)
+            Text("$count 张", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
         }
+        Slider(
+            value = count.toFloat(),
+            onValueChange = { onCountChange(it.toInt()) },
+            valueRange = 1f..MAX_CONCURRENT_GENERATIONS.toFloat(),
+            steps = MAX_CONCURRENT_GENERATIONS - 2,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -383,11 +509,11 @@ private fun CurrentGenerationPreview(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                images.forEachIndexed { index, candidate ->
+                images.reversed().forEachIndexed { index, candidate ->
                     FilterChip(
                         selected = candidate.id == image.id,
                         onClick = { onSelect(candidate.id) },
-                        label = { Text("结果 ${images.size - index}") }
+                        label = { Text("结果 ${index + 1}") }
                     )
                 }
             }
@@ -519,5 +645,102 @@ private fun DropdownField(
                 }
             }
         }
+    }
+}
+
+/**
+ * 带全选/复制/粘贴按钮的 tag 分块输入组件
+ */
+@Composable
+private fun TagBlockField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String
+) {
+    val context = LocalContext.current
+    var textFieldValue by remember {
+        mutableStateOf(TextFieldValue(text = value))
+    }
+    // 仅当外部强制改变value时（如套用预设/复用配置）才同步，不影响用户输入光标
+    var lastEmittedValue by remember { mutableStateOf(value) }
+    if (value != lastEmittedValue) {
+        lastEmittedValue = value
+        textFieldValue = TextFieldValue(text = value, selection = TextRange(value.length))
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                label,
+                color = MaterialTheme.colorScheme.primary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                IconButton(
+                    onClick = {
+                        textFieldValue = TextFieldValue(text = "")
+                        onValueChange("")
+                    },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = "清空",
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText(label, textFieldValue.text))
+                    },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.ContentCopy,
+                        contentDescription = "复制",
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        val clip = clipboard.primaryClip
+                        val pasted = clip?.getItemAt(0)?.text?.toString() ?: ""
+                        textFieldValue = TextFieldValue(text = pasted, selection = TextRange(pasted.length))
+                        onValueChange(pasted)
+                    },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.ContentPaste,
+                        contentDescription = "粘贴（替换）",
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        OutlinedTextField(
+            value = textFieldValue,
+            onValueChange = { newValue ->
+                textFieldValue = newValue
+                lastEmittedValue = newValue.text
+                onValueChange(newValue.text)
+            },
+            placeholder = { Text(placeholder) },
+            minLines = 2,
+            maxLines = CREATE_MULTILINE_FIELD_MAX_LINES,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

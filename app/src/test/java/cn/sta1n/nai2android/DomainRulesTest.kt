@@ -41,7 +41,7 @@ class DomainRulesTest {
     @Test
     fun generation_form_maps_to_site_job_contract() {
         val payload = GenerationForm(
-            prompt = "  1girl, rain  ",
+            characterTags = "  1girl, rain  ",
             archiveTags = "rain",
             artist = " artist ",
             negativePrompt = " bad hands ",
@@ -66,7 +66,7 @@ class DomainRulesTest {
     @Test
     fun generation_form_snapshots_every_gallery_visible_parameter() {
         val form = GenerationForm(
-            prompt = "subject",
+            characterTags = "subject",
             artist = "artist",
             negativePrompt = "bad hands",
             size = "2Ksize",
@@ -105,7 +105,7 @@ class DomainRulesTest {
 
         assertEquals("Night scene", applied.archiveTags)
         assertEquals("Night scene", applied.presetName)
-        assertEquals("night, rain", applied.prompt)
+        assertEquals("night, rain", applied.combinedPrompt())
         assertEquals(listOf("Night scene"), defaultArchiveTags(applied))
     }
 

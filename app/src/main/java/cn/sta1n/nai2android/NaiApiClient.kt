@@ -91,7 +91,9 @@ class NaiApiClient(baseUrl: String) {
             .put("nocache", payload.nocache)
             .put("noise_schedule", payload.noiseSchedule)
 
-        parseJob(requestJson("POST", "/api/jobs", json.toString()))
+        val body = json.toString()
+        RequestLogger.log(body)
+        parseJob(requestJson("POST", "/api/jobs", body))
     }
 
     suspend fun getJob(id: String, token: String): JobResponse = withContext(Dispatchers.IO) {

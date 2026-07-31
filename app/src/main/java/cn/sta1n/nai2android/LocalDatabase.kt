@@ -77,6 +77,18 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(
             db.execSQL("ALTER TABLE image_records ADD COLUMN generation_nocache TEXT NOT NULL DEFAULT ''")
             db.execSQL("ALTER TABLE image_records ADD COLUMN generation_noise_schedule TEXT NOT NULL DEFAULT ''")
         }
+        if (oldVersion < 5) {
+            db.execSQL("ALTER TABLE presets ADD COLUMN character_tags TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE presets ADD COLUMN clothing_tags TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE presets ADD COLUMN action_tags TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE presets ADD COLUMN composition_tags TEXT NOT NULL DEFAULT ''")
+        }
+        if (oldVersion < 6) {
+            db.execSQL("ALTER TABLE image_records ADD COLUMN character_tags TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE image_records ADD COLUMN clothing_tags TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE image_records ADD COLUMN action_tags TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE image_records ADD COLUMN composition_tags TEXT NOT NULL DEFAULT ''")
+        }
     }
 
     fun listImages(): List<ImageRecord> {
@@ -186,6 +198,18 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(
         close()
     }
 
+    /** 导出前调用：确保WAL数据写入主文件 */
+    fun checkpointForExport() {
+        try {
+            writableDatabase.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)?.close()
+        } catch (_: Exception) {}
+    }
+
+    /** 导入后调用：关闭连接，下次访问时自动重新打开新文件 */
+    fun closeForImport() {
+        try { close() } catch (_: Exception) {}
+    }
+
     private fun android.database.Cursor.toImageRecord(): ImageRecord {
         return ImageRecord(
             id = getString(getColumnIndexOrThrow("id")),
@@ -209,7 +233,11 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(
                 cost = getInt(getColumnIndexOrThrow("generation_cost")),
                 nocache = getString(getColumnIndexOrThrow("generation_nocache")),
                 noiseSchedule = getString(getColumnIndexOrThrow("generation_noise_schedule"))
-            )
+            ),
+            characterTags = getString(getColumnIndexOrThrow("character_tags")),
+            clothingTags = getString(getColumnIndexOrThrow("clothing_tags")),
+            actionTags = getString(getColumnIndexOrThrow("action_tags")),
+            compositionTags = getString(getColumnIndexOrThrow("composition_tags"))
         )
     }
 
@@ -218,6 +246,10 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(
             id = getString(getColumnIndexOrThrow("id")),
             name = getString(getColumnIndexOrThrow("name")),
             tag = getString(getColumnIndexOrThrow("tag")),
+            characterTags = getString(getColumnIndexOrThrow("character_tags")),
+            clothingTags = getString(getColumnIndexOrThrow("clothing_tags")),
+            actionTags = getString(getColumnIndexOrThrow("action_tags")),
+            compositionTags = getString(getColumnIndexOrThrow("composition_tags")),
             artist = getString(getColumnIndexOrThrow("artist")),
             negativePrompt = getString(getColumnIndexOrThrow("negative_prompt")),
             createdAt = getLong(getColumnIndexOrThrow("created_at")),
@@ -246,12 +278,20 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(
         put("generation_cost", generation.cost)
         put("generation_nocache", generation.nocache)
         put("generation_noise_schedule", generation.noiseSchedule)
+        put("character_tags", characterTags)
+        put("clothing_tags", clothingTags)
+        put("action_tags", actionTags)
+        put("composition_tags", compositionTags)
     }
 
     private fun Preset.toContentValues() = ContentValues().apply {
         put("id", id)
         put("name", name)
         put("tag", tag)
+        put("character_tags", characterTags)
+        put("clothing_tags", clothingTags)
+        put("action_tags", actionTags)
+        put("composition_tags", compositionTags)
         put("artist", artist)
         put("negative_prompt", negativePrompt)
         put("created_at", createdAt)
@@ -260,7 +300,7 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(
 
     private companion object {
         const val DATABASE_NAME = "nai2android.db"
-        const val DATABASE_VERSION = 4
+        const val DATABASE_VERSION = 6
         const val TAG_SEPARATOR = "\u001F"
 
         fun encodeTags(tags: List<String>): String = tags.joinToString(TAG_SEPARATOR)

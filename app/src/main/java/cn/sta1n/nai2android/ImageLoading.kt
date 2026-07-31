@@ -10,10 +10,10 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 
-internal const val GALLERY_THUMBNAIL_MAX_DIMENSION = 768
-internal val galleryImageDecodeDispatcher = Dispatchers.IO.limitedParallelism(2)
+internal const val GALLERY_THUMBNAIL_MAX_DIMENSION = 480
+internal val galleryImageDecodeDispatcher = Dispatchers.IO.limitedParallelism(4)
 
-private const val THUMBNAIL_CACHE_SIZE_KIB = 24 * 1024
+private const val THUMBNAIL_CACHE_SIZE_KIB = 64 * 1024
 
 internal object GalleryThumbnailCache {
     private val cache = object : LruCache<String, Bitmap>(THUMBNAIL_CACHE_SIZE_KIB) {

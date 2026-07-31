@@ -8,6 +8,15 @@ android {
     namespace = "cn.sta1n.nai2android"
     compileSdk = 35
 
+    signingConfigs {
+        create("release") {
+            storeFile = file("../nai2android.keystore")
+            storePassword = "nai2android"
+            keyAlias = "nai2android"
+            keyPassword = "nai2android"
+        }
+    }
+
     defaultConfig {
         applicationId = "cn.sta1n.nai2android"
         minSdk = 29
@@ -22,12 +31,17 @@ android {
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("release")
+        }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -65,6 +79,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.foundation:foundation")
+    implementation("io.coil-kt:coil-compose:2.7.0")
 
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
