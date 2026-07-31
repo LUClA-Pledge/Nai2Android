@@ -20,16 +20,18 @@
 
 用 Android Studio 打开 `Nai2Android` 目录，等待 Gradle 同步，然后运行 `app` 的 debug 变体。
 
-项目已经附带 GitHub Actions 工作流。将工程推送到 GitHub 后，进入仓库的 **Actions** 页面，运行 `Android build`，或者向 `main` / `master` 分支推送一次代码。工作流会准备 Java 17、Android SDK 和 Gradle 8.9，完成测试后上传 `nai2android-debug-apk` 构建产物。
-
-如果本机已安装 Gradle，也可以使用：
+仓库已附带 Gradle Wrapper，无需单独安装 Gradle，在项目根目录执行：
 
 ```powershell
-gradle :app:testDebugUnitTest
-gradle :app:assembleDebug
+.\gradlew.bat :app:testDebugUnitTest
+.\gradlew.bat :app:assembleDebug
 ```
 
-当前工作环境没有检测到 Android SDK，因而本机暂时不能承诺已生成 APK；GitHub Actions 工作流已经把所需的云端构建环境补齐。
+macOS / Linux 下使用 `./gradlew`。
+
+项目附带 GitHub Actions 工作流：向 `main` / `master` 推送代码（或手动运行 `Android build`）后，工作流会自动准备 Java 17、Android SDK 和 Gradle 8.9，运行单元测试并上传 `nai2android-debug-apk` 构建产物。
+
+签名说明：签名密码放在 `keystore.properties`、签名文件放在 `nai2android.keystore`，两者均不入库、只存在于本机。本机两者齐全时，debug 与 release 构建都会使用该签名；CI 环境没有这些文件，会自动跳过签名配置。
 
 ## 使用说明
 
