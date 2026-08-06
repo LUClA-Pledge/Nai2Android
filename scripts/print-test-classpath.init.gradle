@@ -1,0 +1,15 @@
+allprojects {
+    tasks.withType(Test).configureEach {
+        doFirst {
+            def entries = classpath.files.toList()
+            println("=== [" + path + "] classpath 条目数: " + entries.size() + " ===")
+            entries.each { f ->
+                if (f.absolutePath.contains("kotlin-classes") || f.absolutePath.contains("debugUnitTest")) {
+                    println("  CP相关: " + f.absolutePath)
+                }
+            }
+            boolean hasKotlinClasses = entries.any { f -> f.absolutePath.contains("kotlin-classes") && f.absolutePath.contains("debugUnitTest") }
+            println("classpath 含 tmp/kotlin-classes/debugUnitTest: " + hasKotlinClasses)
+        }
+    }
+}

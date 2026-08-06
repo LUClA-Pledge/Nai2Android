@@ -18,6 +18,7 @@ data class ImageRecord(
     val characterTags: String = "",
     val clothingTags: String = "",
     val actionTags: String = "",
+    val expressionTags: String = "",
     val compositionTags: String = ""
 ) {
     fun matchesArchiveTag(tag: String): Boolean = archiveTags.any {
@@ -29,7 +30,7 @@ data class ImageRecord(
 
     /** 是否有分块tag数据（新记录才有） */
     fun hasBlockTags(): Boolean = characterTags.isNotBlank() || clothingTags.isNotBlank() ||
-        actionTags.isNotBlank() || compositionTags.isNotBlank()
+        actionTags.isNotBlank() || expressionTags.isNotBlank() || compositionTags.isNotBlank()
 }
 
 data class GenerationMetadata(
@@ -59,6 +60,7 @@ enum class GenerationTaskState {
 data class GenerationTask(
     val id: String,
     val ordinal: Int,
+    val batchNo: Int = 1,
     val state: GenerationTaskState = GenerationTaskState.SUBMITTING,
     val progress: Int = 0,
     val message: String = ""
@@ -70,6 +72,18 @@ data class GenerationTask(
     )
 }
 
+/**
+ * 创作页预览槽位：新提交的任务先占位（等待下载），完成后原位替换为图片。
+ * 列表顺序即展示顺序（新提交在前，图片 1 最新），最多 [MAX_GENERATION_PREVIEWS] 个。
+ */
+sealed interface PreviewSlot {
+    /** 任务已提交、图片尚未下载完成 */
+    data class Pending(val taskId: String) : PreviewSlot
+
+    /** 已完成下载的预览图 */
+    data class Ready(val image: ImageRecord) : PreviewSlot
+}
+
 data class Preset(
     val id: String,
     val name: String,
@@ -77,22 +91,23 @@ data class Preset(
     val characterTags: String = "",
     val clothingTags: String = "",
     val actionTags: String = "",
+    val expressionTags: String = "",
     val compositionTags: String = "",
     val artist: String,
     val negativePrompt: String,
     val createdAt: Long,
     val updatedAt: Long
 ) {
-    /** 兼容老预设：如果四块都为空但tag有值，说明是老预设 */
+    /** 兼容老预设：如果五块都为空但tag有值，说明是老预设 */
     fun isLegacy(): Boolean = characterTags.isBlank() && clothingTags.isBlank() &&
-        actionTags.isBlank() && compositionTags.isBlank() && tag.isNotBlank()
+        actionTags.isBlank() && expressionTags.isBlank() && compositionTags.isBlank() && tag.isNotBlank()
 
     /** 获取有效的角色块内容（老预设fallback到tag） */
     fun effectiveCharacterTags(): String = characterTags.ifBlank { if (isLegacy()) tag else "" }
 
-    /** 拼接四块为完整tag（用于发送和显示） */
+    /** 拼接五块为完整tag（用于发送和显示） */
     fun combinedTag(): String = listOf(
-        effectiveCharacterTags(), clothingTags, actionTags, compositionTags
+        effectiveCharacterTags(), clothingTags, actionTags, expressionTags, compositionTags
     ).map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ")
 }
 
@@ -100,6 +115,7 @@ data class GenerationForm(
     val characterTags: String = "",
     val clothingTags: String = "",
     val actionTags: String = "",
+    val expressionTags: String = "",
     val compositionTags: String = "",
     val archiveTags: String = "",
     val artist: String = "",
@@ -112,8 +128,8 @@ data class GenerationForm(
     val batchCount: Int = 1,
     val presetName: String = ""
 ) {
-    /** 拼接四个分块为最终提示词，跳过空块 */
-    fun combinedPrompt(): String = listOf(characterTags, clothingTags, actionTags, compositionTags)
+    /** 拼接五个分块为最终提示词，跳过空块 */
+    fun combinedPrompt(): String = listOf(characterTags, clothingTags, actionTags, expressionTags, compositionTags)
         .map { it.trim() }
         .filter { it.isNotEmpty() }
         .joinToString(", ")
@@ -188,6 +204,7 @@ fun GenerationForm.applyPreset(preset: Preset): GenerationForm = copy(
     characterTags = preset.effectiveCharacterTags(),
     clothingTags = preset.clothingTags,
     actionTags = preset.actionTags,
+    expressionTags = preset.expressionTags,
     compositionTags = preset.compositionTags,
     archiveTags = preset.name,
     artist = preset.artist,
@@ -238,6 +255,9 @@ fun defaultArchiveTags(form: GenerationForm): List<String> {
 }
 
 const val MAX_CONCURRENT_GENERATIONS = 4
+
+/** 创作页预览区最多保留的生成结果张数：新图在前、编号小，超过后从最旧的开始覆盖 */
+const val MAX_GENERATION_PREVIEWS = 12
 
 /** 记录本次运行期间发送给 NAI 的所有请求体（内存存储，进程结束后自动清除） */
 data class RequestLogEntry(

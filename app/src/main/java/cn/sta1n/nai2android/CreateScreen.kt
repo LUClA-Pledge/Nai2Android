@@ -8,13 +8,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +38,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -44,13 +49,16 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.draw.clip
@@ -71,8 +79,12 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
     val form = viewModel.form
     val resolver = LocalContext.current.contentResolver
     var showRequestPreview by remember { mutableStateOf(false) }
+    var showLlmChat by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
     LazyColumn(
-        modifier = modifier.imePadding(),
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -190,33 +202,33 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
             TagBlockField(
                 label = "角色",
                 value = form.characterTags,
-                onValueChange = { value -> viewModel.updateForm { it.copy(characterTags = value) } },
-                placeholder = "1girl, silver hair, red eyes"
+                onValueChange = { value -> viewModel.updateForm { it.copy(characterTags = value) } }
             )
             TagBlockField(
                 label = "服饰",
                 value = form.clothingTags,
-                onValueChange = { value -> viewModel.updateForm { it.copy(clothingTags = value) } },
-                placeholder = "dress, ribbon, high heels"
+                onValueChange = { value -> viewModel.updateForm { it.copy(clothingTags = value) } }
             )
             TagBlockField(
                 label = "动作",
                 value = form.actionTags,
-                onValueChange = { value -> viewModel.updateForm { it.copy(actionTags = value) } },
-                placeholder = "standing, looking at viewer, wind"
+                onValueChange = { value -> viewModel.updateForm { it.copy(actionTags = value) } }
             )
             TagBlockField(
-                label = "构图（可选）",
+                label = "神态",
+                value = form.expressionTags,
+                onValueChange = { value -> viewModel.updateForm { it.copy(expressionTags = value) } }
+            )
+            TagBlockField(
+                label = "构图",
                 value = form.compositionTags,
-                onValueChange = { value -> viewModel.updateForm { it.copy(compositionTags = value) } },
-                placeholder = "close-up, from above, depth of field"
+                onValueChange = { value -> viewModel.updateForm { it.copy(compositionTags = value) } }
             )
             FieldHint("发送时会把非空块用逗号拼接。空块会被自动跳过。")
             MultilineField(
                 label = "图库归档 tag",
                 value = form.archiveTags,
                 onValueChange = { value -> viewModel.updateForm { it.copy(archiveTags = value) } },
-                placeholder = "雨夜, 银发, 赛博街道",
                 minLines = 2
             )
             FieldHint("只用于 App 内分类和筛选，不会改变生图提示词。")
@@ -269,7 +281,6 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
                 label = "反向提示词",
                 value = form.negativePrompt,
                 onValueChange = { value -> viewModel.updateForm { it.copy(negativePrompt = value) } },
-                placeholder = "bad hands, blurry, watermark ...",
                 minLines = 3
             )
             }
@@ -332,17 +343,21 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
             }
         }
 
-        viewModel.currentGeneratedImage?.let { image ->
+            if (viewModel.previewSlots.isNotEmpty()) {
             item {
                 CurrentGenerationPreview(
-                    image = image,
-                    images = viewModel.currentBatchImages,
-                    archived = viewModel.isGeneratedImageArchived(image),
+                    slots = viewModel.previewSlots,
+                    selectedImage = viewModel.currentGeneratedImage,
+                    archived = viewModel.currentGeneratedImage?.let { viewModel.isGeneratedImageArchived(it) } == true,
                     actionRunning = viewModel.isGeneratedImageActionRunning,
                     resolver = resolver,
                     onSelect = viewModel::selectGeneratedImage,
-                    onArchive = { viewModel.archiveGeneratedImage(image) },
-                    onExport = { viewModel.saveGeneratedImageToDevice(image) }
+                    onArchive = {
+                        viewModel.currentGeneratedImage?.let { viewModel.archiveGeneratedImage(it) }
+                    },
+                    onExport = {
+                        viewModel.currentGeneratedImage?.let { viewModel.saveGeneratedImageToDevice(it) }
+                    }
                 )
             }
         }
@@ -350,9 +365,9 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
         item {
             if (viewModel.isGenerating) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // 等图期间仍可继续提交新批次
                     Button(
-                        onClick = {},
-                        enabled = false,
+                        onClick = viewModel::generate,
                         modifier = Modifier
                             .weight(1f)
                             .height(56.dp),
@@ -360,7 +375,10 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
                     ) {
                         Icon(Icons.Filled.AutoAwesome, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("正在生成……", fontWeight = FontWeight.Bold)
+                        Text(
+                            "继续提交（在途 ${viewModel.generationTasks.count { !it.isTerminal() }} 个）",
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                     OutlinedButton(
                         onClick = viewModel::cancelGeneration,
@@ -369,7 +387,7 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
                     ) {
                         Icon(Icons.Filled.Close, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("取消")
+                        Text("取消全部")
                     }
                 }
             } else {
@@ -396,9 +414,23 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
         item { Spacer(Modifier.height(8.dp)) }
     }
 
+    // LLM 入口悬浮球：屏幕右侧，点击打开全屏对话
+    LlmFloatingButton(
+        onClick = { showLlmChat = true },
+        modifier = Modifier
+            .align(Alignment.CenterEnd)
+            .padding(end = 10.dp)
+    )
+    }
+
+    if (showLlmChat) {
+        LlmChatScreen(viewModel = viewModel, onDismiss = { showLlmChat = false })
+    }
+
     if (showRequestPreview) {
         val previewJson = remember(form, viewModel.accessToken, viewModel.serviceSettings) {
-            form.buildRequestPreview(
+            // 与提交一致：反向提示词为空/"默认"时展示服务端默认值
+            viewModel.submissionForm().buildRequestPreview(
                 token = viewModel.accessToken.ifBlank { "（未设置密钥）" },
                 model = viewModel.serviceSettings?.defaultModel ?: "nai-diffusion-4-5-full"
             )
@@ -452,21 +484,50 @@ private fun ConcurrentCountSlider(
 
 @Composable
 private fun GenerationTaskStatusCard(tasks: List<GenerationTask>) {
+    // 默认只展示最新的 4 条，多余折叠；展开后高度放宽到屏幕 40%，仍可滚动
+    val showAll = rememberSaveable { mutableStateOf(false) }
+    val visible = if (showAll.value || tasks.size <= 4) tasks else tasks.take(4)
     StudioCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
-        Text("生成任务", fontWeight = FontWeight.Bold)
-        tasks.forEach { task ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-            ) {
-                Text("第 ${task.ordinal} 张", fontSize = 13.sp)
-                Text(
-                    generationTaskStatusText(task),
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("生成任务", fontWeight = FontWeight.Bold)
+            if (tasks.size > 4) {
+                TextButton(onClick = { showAll.value = !showAll.value }) {
+                    Text(if (showAll.value) "收起" else "展开全部（${tasks.size}）")
+                }
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(
+                    max = if (showAll.value) {
+                        LocalConfiguration.current.screenHeightDp.dp * 0.4f
+                    } else {
+                        24.dp * 4
+                    }
                 )
+                .verticalScroll(rememberScrollState())
+        ) {
+            visible.forEach { task ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(24.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("批次${task.batchNo} · 第 ${task.ordinal} 张", fontSize = 13.sp)
+                    Text(
+                        generationTaskStatusText(task),
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }
@@ -474,8 +535,8 @@ private fun GenerationTaskStatusCard(tasks: List<GenerationTask>) {
 
 @Composable
 private fun CurrentGenerationPreview(
-    image: ImageRecord,
-    images: List<ImageRecord>,
+    slots: List<PreviewSlot>,
+    selectedImage: ImageRecord?,
     archived: Boolean,
     actionRunning: Boolean,
     resolver: ContentResolver,
@@ -487,67 +548,104 @@ private fun CurrentGenerationPreview(
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("当前生成结果", fontWeight = FontWeight.Bold)
                 Text(
-                    if (archived) "已归档到应用图库" else "预览尚未进入应用图库",
+                    when {
+                        slots.none { it is PreviewSlot.Ready } -> "图片生成中，完成后自动显示"
+                        archived -> "已归档到应用图库"
+                        else -> "预览尚未进入应用图库"
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp
                 )
             }
-            Text(
-                "已导出 ${image.exportCount} 次",
-                color = MaterialTheme.colorScheme.primary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
-            )
+            if (selectedImage != null) {
+                Text(
+                    "已导出 ${selectedImage.exportCount} 次",
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
-        if (images.size > 1) {
+        if (slots.size > 1) {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                images.reversed().forEachIndexed { index, candidate ->
-                    FilterChip(
-                        selected = candidate.id == image.id,
-                        onClick = { onSelect(candidate.id) },
-                        label = { Text("结果 ${index + 1}") }
-                    )
+                // 新图在前：图片 1 最新；等待中的任务显示占位 chip
+                slots.forEachIndexed { index, slot ->
+                    when (slot) {
+                        is PreviewSlot.Pending -> FilterChip(
+                            selected = false,
+                            enabled = false,
+                            onClick = {},
+                            label = { Text("图片 ${index + 1}（等待下载）") }
+                        )
+                        is PreviewSlot.Ready -> FilterChip(
+                            selected = slot.image.id == selectedImage?.id,
+                            onClick = { onSelect(slot.image.id) },
+                            label = { Text("图片 ${index + 1}") }
+                        )
+                    }
                 }
             }
         }
-        LocalImage(
-            uri = image.localUri,
-            resolver = resolver,
-            modifier = Modifier.fillMaxWidth(),
-            preserveAspectRatio = true
-        )
-        Text(
-            listOfNotNull(
-                image.generation.size.takeIf(String::isNotBlank),
-                "${image.generation.steps} steps".takeIf { image.generation.steps > 0 },
-                image.generation.sampler.takeIf(String::isNotBlank)
-            ).joinToString(" · "),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 12.sp
-        )
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (!archived) {
-                Button(onClick = onArchive, enabled = !actionRunning) {
-                    Icon(Icons.Filled.Collections, contentDescription = null)
+        if (selectedImage != null) {
+            LocalImage(
+                uri = selectedImage.localUri,
+                resolver = resolver,
+                modifier = Modifier.fillMaxWidth(),
+                preserveAspectRatio = true
+            )
+            Text(
+                listOfNotNull(
+                    selectedImage.generation.size.takeIf(String::isNotBlank),
+                    "${selectedImage.generation.steps} steps".takeIf { selectedImage.generation.steps > 0 },
+                    selectedImage.generation.sampler.takeIf(String::isNotBlank)
+                ).joinToString(" · "),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (!archived) {
+                    Button(onClick = onArchive, enabled = !actionRunning) {
+                        Icon(Icons.Filled.Collections, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("归档到图库")
+                    }
+                }
+                OutlinedButton(onClick = onExport, enabled = !actionRunning) {
+                    Icon(Icons.Filled.Download, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("归档到图库")
+                    Text(if (selectedImage.exportCount > 0) "再次导出" else "导出到系统相册")
                 }
             }
-            OutlinedButton(onClick = onExport, enabled = !actionRunning) {
-                Icon(Icons.Filled.Download, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text(if (image.exportCount > 0) "再次导出" else "导出到系统相册")
+        } else {
+            // 全部槽位都在等待下载：占位提示
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(160.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
+                    Text(
+                        "图片生成中，完成后自动显示…",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                }
             }
         }
     }
@@ -568,7 +666,7 @@ private fun MultilineField(
     label: String,
     value: String,
     onValueChange: (String) -> Unit,
-    placeholder: String,
+    placeholder: String = "",
     minLines: Int
 ) {
     OutlinedTextField(
@@ -656,7 +754,7 @@ private fun TagBlockField(
     label: String,
     value: String,
     onValueChange: (String) -> Unit,
-    placeholder: String
+    placeholder: String = ""
 ) {
     val context = LocalContext.current
     var textFieldValue by remember {

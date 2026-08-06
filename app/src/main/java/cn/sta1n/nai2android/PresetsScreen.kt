@@ -183,6 +183,7 @@ private fun PresetCard(
             PresetPreview(label = "角色", value = preset.characterTags)
             PresetPreview(label = "服饰", value = preset.clothingTags)
             PresetPreview(label = "动作", value = preset.actionTags)
+            PresetPreview(label = "神态", value = preset.expressionTags)
             PresetPreview(label = "构图", value = preset.compositionTags)
         }
         PresetPreview(label = "ARTIST", value = preset.artist)
@@ -224,6 +225,7 @@ private fun PresetEditorDialog(
     var characterTags by remember(preset.id) { mutableStateOf(preset.effectiveCharacterTags()) }
     var clothingTags by remember(preset.id) { mutableStateOf(preset.clothingTags) }
     var actionTags by remember(preset.id) { mutableStateOf(preset.actionTags) }
+    var expressionTags by remember(preset.id) { mutableStateOf(preset.expressionTags) }
     var compositionTags by remember(preset.id) { mutableStateOf(preset.compositionTags) }
     var artist by remember(preset.id) { mutableStateOf(preset.artist) }
     var negative by remember(preset.id) { mutableStateOf(preset.negativePrompt) }
@@ -256,8 +258,7 @@ private fun PresetEditorDialog(
                     value = characterTags,
                     onValueChange = { characterTags = it },
                     label = { Text("角色 tag") },
-                    placeholder = { Text("1girl, silver hair, red eyes") },
-                    minLines = 2,
+                                        minLines = 2,
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -265,8 +266,7 @@ private fun PresetEditorDialog(
                     value = clothingTags,
                     onValueChange = { clothingTags = it },
                     label = { Text("服饰 tag") },
-                    placeholder = { Text("dress, ribbon, high heels") },
-                    minLines = 2,
+                                        minLines = 2,
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -274,17 +274,23 @@ private fun PresetEditorDialog(
                     value = actionTags,
                     onValueChange = { actionTags = it },
                     label = { Text("动作 tag") },
-                    placeholder = { Text("standing, looking at viewer") },
-                    minLines = 2,
+                                        minLines = 2,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = expressionTags,
+                    onValueChange = { expressionTags = it },
+                    label = { Text("神态 tag") },
+                                        minLines = 2,
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = compositionTags,
                     onValueChange = { compositionTags = it },
-                    label = { Text("构图 tag（可选）") },
-                    placeholder = { Text("close-up, from above") },
-                    minLines = 2,
+                    label = { Text("构图 tag") },
+                                        minLines = 2,
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -301,8 +307,7 @@ private fun PresetEditorDialog(
                     value = negative,
                     onValueChange = { negative = it },
                     label = { Text("反向提示词") },
-                    placeholder = { Text("bad hands, blurry, watermark …") },
-                    minLines = 3,
+                                        minLines = 3,
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -316,7 +321,7 @@ private fun PresetEditorDialog(
         confirmButton = {
             Button(onClick = {
                 // 保存时同时更新tag字段为拼接结果（保持向后兼容）
-                val combinedTag = listOf(characterTags, clothingTags, actionTags, compositionTags)
+                val combinedTag = listOf(characterTags, clothingTags, actionTags, expressionTags, compositionTags)
                     .map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ")
                 onSave(
                     preset.copy(
@@ -325,6 +330,7 @@ private fun PresetEditorDialog(
                         characterTags = characterTags,
                         clothingTags = clothingTags,
                         actionTags = actionTags,
+                        expressionTags = expressionTags,
                         compositionTags = compositionTags,
                         artist = artist,
                         negativePrompt = negative,

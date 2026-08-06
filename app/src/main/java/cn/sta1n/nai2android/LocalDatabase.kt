@@ -89,6 +89,10 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(
             db.execSQL("ALTER TABLE image_records ADD COLUMN action_tags TEXT NOT NULL DEFAULT ''")
             db.execSQL("ALTER TABLE image_records ADD COLUMN composition_tags TEXT NOT NULL DEFAULT ''")
         }
+        if (oldVersion < 7) {
+            db.execSQL("ALTER TABLE image_records ADD COLUMN expression_tags TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE presets ADD COLUMN expression_tags TEXT NOT NULL DEFAULT ''")
+        }
     }
 
     fun listImages(): List<ImageRecord> {
@@ -237,6 +241,7 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(
             characterTags = getString(getColumnIndexOrThrow("character_tags")),
             clothingTags = getString(getColumnIndexOrThrow("clothing_tags")),
             actionTags = getString(getColumnIndexOrThrow("action_tags")),
+            expressionTags = getString(getColumnIndexOrThrow("expression_tags")),
             compositionTags = getString(getColumnIndexOrThrow("composition_tags"))
         )
     }
@@ -249,6 +254,7 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(
             characterTags = getString(getColumnIndexOrThrow("character_tags")),
             clothingTags = getString(getColumnIndexOrThrow("clothing_tags")),
             actionTags = getString(getColumnIndexOrThrow("action_tags")),
+            expressionTags = getString(getColumnIndexOrThrow("expression_tags")),
             compositionTags = getString(getColumnIndexOrThrow("composition_tags")),
             artist = getString(getColumnIndexOrThrow("artist")),
             negativePrompt = getString(getColumnIndexOrThrow("negative_prompt")),
@@ -281,6 +287,7 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(
         put("character_tags", characterTags)
         put("clothing_tags", clothingTags)
         put("action_tags", actionTags)
+        put("expression_tags", expressionTags)
         put("composition_tags", compositionTags)
     }
 
@@ -291,6 +298,7 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(
         put("character_tags", characterTags)
         put("clothing_tags", clothingTags)
         put("action_tags", actionTags)
+        put("expression_tags", expressionTags)
         put("composition_tags", compositionTags)
         put("artist", artist)
         put("negative_prompt", negativePrompt)
@@ -300,7 +308,7 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(
 
     private companion object {
         const val DATABASE_NAME = "nai2android.db"
-        const val DATABASE_VERSION = 6
+        const val DATABASE_VERSION = 7
         const val TAG_SEPARATOR = "\u001F"
 
         fun encodeTags(tags: List<String>): String = tags.joinToString(TAG_SEPARATOR)

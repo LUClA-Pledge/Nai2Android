@@ -306,6 +306,10 @@ fun SettingsScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
             )
         }
 
+        LlmProviderSettingsCard(viewModel)
+        McpServerSettingsCard(viewModel)
+        SkillLibraryCard(viewModel)
+
         StudioCard {
             var logNewestFirst by remember { mutableStateOf(true) }
             Row(

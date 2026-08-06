@@ -1,6 +1,10 @@
 package cn.sta1n.nai2android
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentResolver
+import android.content.Context
+import android.widget.Toast
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.Image
@@ -44,11 +48,13 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -219,15 +225,37 @@ fun GalleryScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         IconButton(
-                            onClick = { columnCount = (columnCount + 1).coerceAtMost(5) },
+                            onClick = { columnCount = (columnCount + 1).coerceAtMost(10) },
                             modifier = Modifier.size(28.dp),
-                            enabled = columnCount < 5
+                            enabled = columnCount < 10
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = "增加列数", modifier = Modifier.size(16.dp))
                         }
                     }
                 }
             }
+        }
+
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            OutlinedTextField(
+                value = viewModel.idQuery,
+                onValueChange = viewModel::updateIdQuery,
+                label = { Text("按图片 ID 定位") },
+                placeholder = { Text("输入图片 ID 片段，可与归档 tag 筛选叠加") },
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = if (viewModel.idQuery.isNotBlank()) {
+                    {
+                        IconButton(onClick = { viewModel.updateIdQuery("") }) {
+                            Icon(Icons.Filled.Close, contentDescription = "清除")
+                        }
+                    }
+                } else {
+                    null
+                },
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
         if (viewModel.gallerySelectionMode) {
@@ -302,7 +330,15 @@ fun GalleryScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
                     selectionMode = viewModel.gallerySelectionMode,
                     selected = image.id in viewModel.gallerySelection.ids,
                     compact = columnCount >= 3,
-                    tileHeight = if (columnCount <= 2) 190.dp else if (columnCount == 3) 140.dp else if (columnCount == 4) 110.dp else 90.dp,
+                    // 4 列及以上只显示缩略图，隐藏下方归档 tag 等文字
+                    hideText = columnCount >= 4,
+                    tileHeight = when {
+                        columnCount <= 2 -> 190.dp
+                        columnCount == 3 -> 140.dp
+                        columnCount == 4 -> 110.dp
+                        columnCount <= 6 -> 90.dp
+                        else -> 64.dp
+                    },
                     onClick = { selectedIndex = index },
                     onToggleSelection = { viewModel.toggleGallerySelection(image) },
                     onLongPress = {
@@ -467,6 +503,7 @@ private fun GalleryTile(
     selectionMode: Boolean,
     selected: Boolean,
     compact: Boolean = false,
+    hideText: Boolean = false,
     tileHeight: androidx.compose.ui.unit.Dp = 190.dp,
     onClick: () -> Unit,
     onToggleSelection: () -> Unit,
@@ -542,41 +579,43 @@ private fun GalleryTile(
                     }
                 }
             }
-            Column(
-                modifier = Modifier.padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 6.dp else 11.dp),
-                verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 6.dp)
-            ) {
-                Text(
-                    image.archiveTags.firstOrNull() ?: "未分类",
-                    maxLines = 1,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = if (compact) 12.sp else 14.sp
-                )
-                if (!compact) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Filled.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = if (image.isSavedToSystemGallery()) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                        Text(
-                            if (image.isSavedToSystemGallery()) {
-                                "已导出 ${image.exportCount.coerceAtLeast(1)} 次"
-                            } else {
-                                "仅存应用图库"
-                            },
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 11.sp,
-                            maxLines = 1
-                        )
+            if (!hideText) {
+                Column(
+                    modifier = Modifier.padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 6.dp else 11.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 6.dp)
+                ) {
+                    Text(
+                        image.archiveTags.firstOrNull() ?: "未分类",
+                        maxLines = 1,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = if (compact) 12.sp else 14.sp
+                    )
+                    if (!compact) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = if (image.isSavedToSystemGallery()) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                            Text(
+                                if (image.isSavedToSystemGallery()) {
+                                    "已导出 ${image.exportCount.coerceAtLeast(1)} 次"
+                                } else {
+                                    "仅存应用图库"
+                                },
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 11.sp,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -656,6 +695,7 @@ private fun ImageDetailDialog(
     onFullScreen: () -> Unit
 ) {
     var tags by remember(image.id) { mutableStateOf(archiveTagsText(image.archiveTags)) }
+    val context = LocalContext.current
     val hasPrev = currentIndex > 0
     val hasNext = currentIndex < images.size - 1
     AlertDialog(
@@ -781,10 +821,45 @@ private fun ImageDetailDialog(
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "图片 ID",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("图片ID", image.id))
+                            Toast.makeText(context, "图片 ID 已复制", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.ContentCopy,
+                            contentDescription = "复制图片 ID",
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                SelectionContainer {
+                    Text(
+                        image.id,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 if (image.hasBlockTags()) {
                     if (image.characterTags.isNotBlank()) DetailText("角色", image.characterTags)
                     if (image.clothingTags.isNotBlank()) DetailText("服饰", image.clothingTags)
                     if (image.actionTags.isNotBlank()) DetailText("动作", image.actionTags)
+                    if (image.expressionTags.isNotBlank()) DetailText("神态", image.expressionTags)
                     if (image.compositionTags.isNotBlank()) DetailText("构图", image.compositionTags)
                 } else {
                     DetailText("Prompt", image.prompt)
