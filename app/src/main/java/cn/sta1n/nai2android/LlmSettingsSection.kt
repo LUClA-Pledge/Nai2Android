@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 fun LlmProviderSettingsCard(viewModel: NaiViewModel) {
     var showEditor by remember { mutableStateOf(false) }
     var editorTarget by remember { mutableStateOf<LlmProvider?>(null) }
+    var showSystemPromptEditor by remember { mutableStateOf(false) }
     // 只存 ID，每次重组从 viewModel 实时取最新数据（避免快照不刷新）
     var managingProviderId by remember { mutableStateOf<String?>(null) }
 
@@ -185,6 +186,26 @@ fun LlmProviderSettingsCard(viewModel: NaiViewModel) {
             Spacer(Modifier.width(6.dp))
             Text("添加供应商")
         }
+
+        OutlinedButton(
+            onClick = { showSystemPromptEditor = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (viewModel.llmCustomSystemPrompt.isNotBlank()) "自定义系统提示词（已启用）" else "自定义系统提示词")
+        }
+    }
+
+    if (showSystemPromptEditor) {
+        LlmSystemPromptDialog(
+            initialText = viewModel.llmCustomSystemPrompt.ifBlank { viewModel.defaultLlmSystemHead() },
+            onDismiss = { showSystemPromptEditor = false },
+            onSave = { text ->
+                viewModel.updateLlmSystemPrompt(text)
+                showSystemPromptEditor = false
+            }
+        )
     }
 
     if (showEditor) {
@@ -208,6 +229,48 @@ fun LlmProviderSettingsCard(viewModel: NaiViewModel) {
             )
         }
     }
+}
+
+@Composable
+private fun LlmSystemPromptDialog(
+    initialText: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var text by remember { mutableStateOf(initialText) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("自定义系统提示词", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("人设与规则（替换默认部分）") },
+                    minLines = 12,
+                    maxLines = 20,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "当前生效内容已预填，直接修改即可。留空并点「恢复默认」回到应用内置版本。\n" +
+                        "表单快照、工具 / 技能 / MCP 列表等动态上下文不受影响，始终由应用自动附加在提示词末尾。",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 10.sp
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave("") }) { Text("恢复默认") }
+            Button(onClick = { onSave(text) }) { Text("保存") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
 }
 
 @Composable

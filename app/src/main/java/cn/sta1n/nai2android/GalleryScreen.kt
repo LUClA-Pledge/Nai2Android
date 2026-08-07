@@ -856,17 +856,17 @@ private fun ImageDetailDialog(
                     )
                 }
                 if (image.hasBlockTags()) {
-                    if (image.characterTags.isNotBlank()) DetailText("角色", image.characterTags)
-                    if (image.clothingTags.isNotBlank()) DetailText("服饰", image.clothingTags)
-                    if (image.actionTags.isNotBlank()) DetailText("动作", image.actionTags)
-                    if (image.expressionTags.isNotBlank()) DetailText("神态", image.expressionTags)
-                    if (image.compositionTags.isNotBlank()) DetailText("构图", image.compositionTags)
+                    if (image.characterTags.isNotBlank()) TagBlockCapsule("角色", image.characterTags, context)
+                    if (image.clothingTags.isNotBlank()) TagBlockCapsule("服饰", image.clothingTags, context)
+                    if (image.actionTags.isNotBlank()) TagBlockCapsule("动作", image.actionTags, context)
+                    if (image.expressionTags.isNotBlank()) TagBlockCapsule("神态", image.expressionTags, context)
+                    if (image.compositionTags.isNotBlank()) TagBlockCapsule("构图", image.compositionTags, context)
                 } else {
-                    DetailText("Prompt", image.prompt)
+                    TagBlockCapsule("Prompt", image.prompt, context)
                 }
                 if (image.presetName.isNotBlank()) DetailText("预设", image.presetName)
-                if (image.artist.isNotBlank()) DetailText("Artist", image.artist)
-                if (image.negativePrompt.isNotBlank()) DetailText("反向提示词", image.negativePrompt)
+                if (image.artist.isNotBlank()) TagBlockCapsule("Artist", image.artist, context)
+                if (image.negativePrompt.isNotBlank()) TagBlockCapsule("反向提示词", image.negativePrompt, context)
                 if (!image.generation.isEmpty()) {
                     DetailText("模型", image.generation.model)
                     DetailText("画幅", image.generation.size)
@@ -904,6 +904,35 @@ private fun DetailText(label: String, value: String) {
         Text(label, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         SelectionContainer {
             Text(value, fontSize = 13.sp)
+        }
+    }
+}
+
+/**
+ * 生图分块：整块值（整段角色 tag / Artist / 反向提示词等）渲染为一个胶囊，
+ * 点按即复制整块内容（无需长按选择）
+ */
+@Composable
+private fun TagBlockCapsule(label: String, text: String, context: Context) {
+    val value = text.trim()
+    if (value.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Surface(
+            onClick = {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
+                Toast.makeText(context, "已复制：$label", Toast.LENGTH_SHORT).show()
+            },
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                value,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
         }
     }
 }

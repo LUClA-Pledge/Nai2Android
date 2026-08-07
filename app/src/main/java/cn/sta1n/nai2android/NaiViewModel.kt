@@ -114,10 +114,15 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var llmContextRounds by mutableStateOf(llmPrefs.getInt("context_rounds", 5).takeIf { it > 0 })
         private set
+    /** 自定义 system prompt（人设与规则部分；留空使用内置默认，动态上下文始终由应用自动附加） */
+    var llmCustomSystemPrompt by mutableStateOf(llmPrefs.getString("system_prompt", "") ?: "")
+        private set
     var llmHistory by mutableStateOf<List<LlmMessage>>(emptyList())
         private set
     var llmIsSending by mutableStateOf(false)
         private set
+    /** 当前发送协程（用于取消 LLM 生成） */
+    private var llmSendJob: Job? = null
     var llmToolStatus by mutableStateOf("")
         private set
     /** 本次对话累计 token 统计（清空对话时重置） */
@@ -976,6 +981,14 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
         llmPrefs.edit().putInt("context_rounds", rounds ?: -1).apply()
     }
 
+    fun updateLlmSystemPrompt(text: String) {
+        llmCustomSystemPrompt = text.trim()
+        llmPrefs.edit().putString("system_prompt", llmCustomSystemPrompt).apply()
+    }
+
+    /** 内置默认人设与规则（未自定义时使用；设置页编辑入口预填用） */
+    fun defaultLlmSystemHead(): String = DEFAULT_LLM_SYSTEM_PROMPT
+
     fun clearLlmHistory() {
         // 清空即保存当前对话并开启新对话（历史可在「历史对话」中查看）
         if (llmHistory.isNotEmpty()) {
@@ -1120,7 +1133,7 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
             statusMessage = "当前模型不支持图片输入，请移除附件或更换支持视觉的模型"
             return
         }
-        viewModelScope.launch {
+        llmSendJob = viewModelScope.launch {
             llmIsSending = true
             try {
                 // 懒连接尚未连接的 MCP 服务器（连接失败的不重复尝试）
@@ -1188,6 +1201,8 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             } catch (error: CancellationException) {
+                // 用户手动取消：留一条提示（会被 finally 一并落盘）
+                llmHistory = llmHistory + LlmMessage(role = "assistant", content = "⏹ 已取消生成")
                 throw error
             } catch (error: Throwable) {
                 llmHistory = llmHistory + LlmMessage(role = "assistant", content = "⚠️ ${error.message.orEmpty()}")
@@ -1199,6 +1214,11 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
                 saveLlmConversation()
             }
         }
+    }
+
+    /** 取消当前 LLM 生成（协程在挂起点退出，界面状态由 finally 复位） */
+    fun cancelLlmGeneration() {
+        llmSendJob?.cancel()
     }
 
     private fun buildLlmRequestMessages(): List<LlmMessage> {
@@ -1220,29 +1240,25 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun llmSystemPrompt(): String {
-        val form = form
         val mcpToolNames = mcpToolsByServer.values.flatten().map { it.name }.distinct()
         val skillNames = skills.map { it.name }
-        return """
-你是 Nai2Android 应用内置的"改图助手"，帮助用户修改生图配置、调用生图和管理应用图库。用简体中文回答，保持简洁。
-
-当前生图表单：
-- 角色: ${form.characterTags.ifBlank { "（空）" }}
-- 服饰: ${form.clothingTags.ifBlank { "（空）" }}
-- 动作: ${form.actionTags.ifBlank { "（空）" }}
-- 神态: ${form.expressionTags.ifBlank { "（空）" }}
-- 构图: ${form.compositionTags.ifBlank { "（空）" }}
-- Artist: ${form.artist.ifBlank { "（空）" }}
-- 反向提示词: ${form.negativePrompt.ifBlank { "（空）" }}
-- 画幅: ${form.size} / 步数: ${form.steps} / Scale: ${form.scale} / CFG: ${form.cfg} / 采样器: ${form.sampler} / 并发: ${form.normalizedBatchCount()}
-- 图库归档 tag（仅应用内分类，不影响生图）: ${form.archiveTags.ifBlank { "（空）" }}
-
-可用内置工具：update_generation_form（改表单）、generate_images（按当前表单生图）、list_gallery_images（列图库，分页）、get_gallery_image（按 id 读单张图完整信息）、set_archive_tags（改归档 tag）、list_skills（列技能）、read_skill（读技能内容）。
-${if (skillNames.isEmpty()) "" else "技能库（${skillNames.joinToString("、")}）：结合当前任务，用 read_skill 按需读取相关技能后执行（多文件技能可用 read_skill 的 path 参数读取子文件）。\n"}
-${if (mcpToolNames.isEmpty()) "" else "外部 MCP 工具（名称带 mcp_ 前缀）：${mcpToolNames.joinToString(", ")}，用途见工具描述。"}
-${if (llmActiveCapabilities?.supportsVision == true) "用户可以附加图库图片到消息中（image_url 输入），请结合图片分析画面、优化提示词或建议归档 tag。\n" else ""}
-规则：调用 generate_images 前，必须先设置图库归档 tag（通过 archiveTags 参数或 update_generation_form 的 archiveTags 字段，按画面内容概括）；反向提示词留空或填"默认"时，提交会自动使用服务端默认反向提示词。修改图库信息前，若用户未指明具体图片，先调用 list_gallery_images 列出图片请用户确认；用户给出图片 id 时用 get_gallery_image 读取该图；生图前可先用 update_generation_form 调整配置再调用 generate_images。
-""".trimIndent()
+        // 头部（人设 + 规则）：自定义优先，留空用内置默认；动态上下文始终由应用自动附加
+        val head = llmCustomSystemPrompt.ifBlank { DEFAULT_LLM_SYSTEM_PROMPT }.trim()
+        return buildString {
+            append(head)
+            append("\n\n当前生图表单以 get_generation_form 工具返回为准（修改用 update_generation_form），生图前建议先调用 get_generation_form 确认当前配置。\n")
+            append("\n可用内置工具：get_generation_form（查当前表单）、update_generation_form（改表单）、generate_images（按当前表单生图）、list_gallery_images（列图库，分页）、get_gallery_image（按 id 读单张图完整信息）、set_archive_tags（改已有图片的归档 tag）、list_presets（列预设）、list_styles（列样式库）、get_style（读单个样式完整参数）、get_generation_status（查生成任务进度）、list_skills（列技能）、read_skill（读技能内容）。\n")
+            append("\n归档 tag 规则：归档 tag 仅用于图库内部分类，不影响生图参数。复刻/原样重绘某张图时，调用 generate_images 前必须把归档 tag 设为被复刻图的归档 tag（同系列方便分类）；除此之外（常规生图、参考某图做修改等）不得自主修改归档 tag。修改已有图片的归档 tag（set_archive_tags）仅限用户明确指示。\n")
+            if (skillNames.isNotEmpty()) {
+                append("技能库（${skillNames.joinToString("、")}）：结合当前任务，用 read_skill 按需读取相关技能后执行（多文件技能可用 read_skill 的 path 参数读取子文件）。\n")
+            }
+            if (mcpToolNames.isNotEmpty()) {
+                append("外部 MCP 工具（名称带 mcp_ 前缀）：${mcpToolNames.joinToString(", ")}，用途见工具描述。\n")
+            }
+            if (llmActiveCapabilities?.supportsVision == true) {
+                append("用户可以附加图库图片到消息中（image_url 输入），请结合图片分析画面、优化提示词或建议归档 tag。")
+            }
+        }
     }
 
     // === LLM 改图助手：工具实现 ===
@@ -1277,6 +1293,11 @@ ${if (llmActiveCapabilities?.supportsVision == true) "用户可以附加图库�
                 call.name == "set_archive_tags" -> executeSetArchiveTags(args)
                 call.name == "list_skills" -> executeListSkills()
                 call.name == "read_skill" -> executeReadSkill(args)
+                call.name == "get_generation_form" -> executeGetGenerationForm()
+                call.name == "list_presets" -> executeListPresets()
+                call.name == "list_styles" -> executeListStyles()
+                call.name == "get_style" -> executeGetStyle(args)
+                call.name == "get_generation_status" -> executeGetGenerationStatus()
                 call.name.startsWith("mcp_") -> executeMcpTool(call.name, args)
                 else -> """{"error": "未知工具 ${call.name}"}"""
             }
@@ -1302,7 +1323,12 @@ ${if (llmActiveCapabilities?.supportsVision == true) "用户可以附加图库�
             sampler = args.optString("sampler", form.sampler),
             batchCount = if (args.has("batchCount")) args.optInt("batchCount") else form.batchCount
         )
-        return """{"ok": true, "message": "生图表单已更新"}"""
+        // 返回更新后的完整表单，模型无需再调用 get_generation_form 确认新状态
+        return JSONObject()
+            .put("ok", true)
+            .put("message", "生图表单已更新")
+            .put("form", formToToolJson())
+            .toString()
     }
 
     private fun executeGenerateImages(args: JSONObject): String {
@@ -1365,6 +1391,10 @@ ${if (llmActiveCapabilities?.supportsVision == true) "用户可以附加图库�
             .put("favorite", image.favorite)
             .put("size", image.generation.size)
             .put("exported", image.exportCount > 0)
+            .put("exportCount", image.exportCount)
+            .put("savedToDevice", image.savedToDevice)
+            .put("presetName", image.presetName)
+            .put("model", image.generation.model)
         if (full) {
             json.put("artist", image.artist)
                 .put("negativePrompt", image.negativePrompt)
@@ -1372,6 +1402,8 @@ ${if (llmActiveCapabilities?.supportsVision == true) "用户可以附加图库�
                 .put("scale", image.generation.scale)
                 .put("cfg", image.generation.cfg)
                 .put("sampler", image.generation.sampler)
+                .put("cost", image.generation.cost)
+                .put("noiseSchedule", image.generation.noiseSchedule)
         }
         return json
     }
@@ -1422,6 +1454,87 @@ ${if (llmActiveCapabilities?.supportsVision == true) "用户可以附加图库�
                 .put("has_sub_files", skill.hasSubFiles))
         }
         return JSONObject().put("skills", arr).put("total", arr.length()).toString()
+    }
+
+    /** 生图表单 → 工具 JSON（get_generation_form / update_generation_form 返回共用） */
+    private fun formToToolJson(): JSONObject = JSONObject()
+        .put("characterTags", form.characterTags)
+        .put("clothingTags", form.clothingTags)
+        .put("actionTags", form.actionTags)
+        .put("expressionTags", form.expressionTags)
+        .put("compositionTags", form.compositionTags)
+        .put("archiveTags", form.archiveTags)
+        .put("artist", form.artist)
+        .put("negativePrompt", form.negativePrompt)
+        .put("size", form.size)
+        .put("steps", form.steps)
+        .put("scale", form.scale)
+        .put("cfg", form.cfg)
+        .put("sampler", form.sampler)
+        .put("batchCount", form.normalizedBatchCount())
+        .put("presetName", form.presetName)
+
+    private fun executeGetGenerationForm(): String = formToToolJson().toString()
+
+    private fun executeListPresets(): String {
+        val arr = JSONArray()
+        presets.forEach { preset ->
+            arr.put(JSONObject()
+                .put("id", preset.id)
+                .put("name", preset.name)
+                .put("tag", preset.tag)
+                .put("characterTags", preset.characterTags)
+                .put("clothingTags", preset.clothingTags)
+                .put("actionTags", preset.actionTags)
+                .put("expressionTags", preset.expressionTags)
+                .put("compositionTags", preset.compositionTags)
+                .put("artist", preset.artist)
+                .put("negativePrompt", preset.negativePrompt))
+        }
+        return JSONObject().put("presets", arr).put("total", arr.length()).toString()
+    }
+
+    private fun executeListStyles(): String {
+        val arr = JSONArray()
+        stylePresets.forEach { style ->
+            arr.put(JSONObject().put("id", style.id).put("name", style.name))
+        }
+        return JSONObject().put("styles", arr).put("total", arr.length()).toString()
+    }
+
+    private fun executeGetStyle(args: JSONObject): String {
+        if (!args.has("styleId")) return """{"error": "缺少 styleId"}"""
+        val styleId = args.optInt("styleId", -1)
+        val style = stylePresets.firstOrNull { it.id == styleId }
+            ?: return """{"error": "找不到 id 为 $styleId 的样式（可用 list_styles 查看）"}"""
+        return JSONObject()
+            .put("id", style.id)
+            .put("name", style.name)
+            .put("artistPrompt", style.artistPrompt)
+            .put("positivePrompt", style.positivePrompt)
+            .put("negativePrompt", style.negativePrompt)
+            .put("steps", style.steps)
+            .put("scale", style.scale)
+            .put("cfg", style.cfg)
+            .put("sampler", style.sampler)
+            .put("tags", JSONObject().apply {
+                style.tags.forEach { (key, values) -> put(key, JSONArray(values)) }
+            })
+            .toString()
+    }
+
+    private fun executeGetGenerationStatus(): String {
+        val arr = JSONArray()
+        generationTasks.forEach { task ->
+            arr.put(JSONObject()
+                .put("id", task.id)
+                .put("ordinal", task.ordinal)
+                .put("batchNo", task.batchNo)
+                .put("state", task.state.name)
+                .put("progress", task.progress)
+                .put("message", task.message))
+        }
+        return JSONObject().put("tasks", arr).put("total", arr.length()).toString()
     }
 
     // === 技能库管理 ===
@@ -1752,6 +1865,11 @@ ${if (llmActiveCapabilities?.supportsVision == true) "用户可以附加图库�
 
 private const val MAX_LLM_TOOL_ROUNDS = 10
 
+/** 内置默认 system prompt 头部（人设 + 规则）；用户自定义为空时使用，动态上下文单独附加 */
+private const val DEFAULT_LLM_SYSTEM_PROMPT = """你是 Nai2Android 应用内置的"改图助手"，帮助用户修改生图配置、调用生图和管理应用图库。用简体中文回答，保持简洁。
+
+规则：归档 tag 仅用于图库内部分类，不影响生图——只有复刻/原样重绘某张图时，才把归档 tag 改为被复刻图的归档 tag（同系列方便分类），其他情况不得自主修改；用户明确指示时可用 set_archive_tags 修改已有图片的归档分类。反向提示词留空或填"默认"时，提交会自动使用服务端默认反向提示词。修改图库信息前，若用户未指明具体图片，先调用 list_gallery_images 列出图片请用户确认；用户给出图片 id 时用 get_gallery_image 读取该图；查看/修改表单用 get_generation_form / update_generation_form，确认配置后再调用 generate_images。"""
+
 /** 读取单个技能内容的最大字符数（防止工具结果过大） */
 private const val MAX_SKILL_READ_CHARS = 60_000
 
@@ -1854,6 +1972,53 @@ private val LLM_BUILTIN_TOOLS = listOf(
                 put("path", JSONObject().put("type", "string").put("description", "可选：子文件相对路径，缺省读取 SKILL.md"))
             })
             put("required", JSONArray().put("name"))
+        }
+    ),
+    LlmToolDefinition(
+        name = "get_generation_form",
+        description = "读取当前生图表单的全部字段（角色/服饰/动作/神态/构图 tag、artist、反向提示词、画幅、步数、Scale、CFG、采样器、并发数、归档 tag）。表单状态请以本工具返回为准，生图前建议先调用确认当前配置。",
+        parameters = JSONObject().apply {
+            put("type", "object")
+            put("properties", JSONObject())
+            put("required", JSONArray())
+        }
+    ),
+    LlmToolDefinition(
+        name = "list_presets",
+        description = "列出应用内全部预设（用户保存的角色配置），返回 id、名称、tag 与五块 tag、artist、反向提示词。需要套用预设、或用户提到预设名时使用。",
+        parameters = JSONObject().apply {
+            put("type", "object")
+            put("properties", JSONObject())
+            put("required", JSONArray())
+        }
+    ),
+    LlmToolDefinition(
+        name = "list_styles",
+        description = "列出样式库的摘要（id 与名称，不含详细参数）。样式库可能上百条，先列摘要，需要具体某个样式的完整参数时用 get_style。",
+        parameters = JSONObject().apply {
+            put("type", "object")
+            put("properties", JSONObject())
+            put("required", JSONArray())
+        }
+    ),
+    LlmToolDefinition(
+        name = "get_style",
+        description = "按 id 读取单个样式的完整内容（artistPrompt、positivePrompt、negativePrompt、步数、Scale、CFG、采样器、tags）。用户提到某个样式时，用 list_styles 找到 id 后调用本工具获取参数，再通过 update_generation_form 套用到表单。",
+        parameters = JSONObject().apply {
+            put("type", "object")
+            put("properties", JSONObject().apply {
+                put("styleId", JSONObject().put("type", "integer").put("description", "样式 id（来自 list_styles）"))
+            })
+            put("required", JSONArray().put("styleId"))
+        }
+    ),
+    LlmToolDefinition(
+        name = "get_generation_status",
+        description = "读取当前生成任务队列的状态（每张图的提交/排队/生成中/下载中/完成/失败/取消状态、进度百分比、批次）。调用 generate_images 后可用本工具查询生成进度。",
+        parameters = JSONObject().apply {
+            put("type", "object")
+            put("properties", JSONObject())
+            put("required", JSONArray())
         }
     )
 )

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -444,6 +445,19 @@ private fun LlmChatList(viewModel: NaiViewModel, modifier: Modifier = Modifier) 
                 }
             }
         }
+        // 连接 / 等待首包阶段（流式消息尚未开始）：同样显示转圈
+        if (viewModel.llmIsSending && viewModel.llmStreamingMessage == null) {
+            item {
+                Row(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                    Text("正在连接 LLM…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                }
+            }
+        }
     }
 }
 
@@ -709,15 +723,22 @@ private fun LlmChatInputBar(viewModel: NaiViewModel) {
             )
             IconButton(
                 onClick = {
-                    viewModel.sendLlmMessage(input)
-                    input = ""
-                },
-                enabled = !viewModel.llmIsSending
+                    if (viewModel.llmIsSending) {
+                        viewModel.cancelLlmGeneration()
+                    } else {
+                        viewModel.sendLlmMessage(input)
+                        input = ""
+                    }
+                }
             ) {
                 Icon(
-                    Icons.Filled.Send,
-                    contentDescription = "发送",
-                    tint = MaterialTheme.colorScheme.primary
+                    if (viewModel.llmIsSending) Icons.Filled.Stop else Icons.Filled.Send,
+                    contentDescription = if (viewModel.llmIsSending) "停止生成" else "发送",
+                    tint = if (viewModel.llmIsSending) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
                 )
             }
         }
