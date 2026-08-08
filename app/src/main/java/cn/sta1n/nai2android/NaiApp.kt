@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -43,6 +44,8 @@ import kotlinx.coroutines.flow.collect
 fun NaiApp(viewModel: NaiViewModel) {
     val gptViewModel: GptViewModel = viewModel()
     val snackbarHostState = remember { SnackbarHostState() }
+    // 每个页面独立的可保存状态容器：切走时保存（滚动位置、输入草稿等 rememberSaveable 状态），切回时恢复
+    val saveableStateHolder = rememberSaveableStateHolder()
     LaunchedEffect(Unit) {
         viewModel.notifications.collect { message ->
             snackbarHostState.showSnackbar(message)
@@ -109,12 +112,14 @@ fun NaiApp(viewModel: NaiViewModel) {
         val contentModifier = Modifier
             .fillMaxSize()
             .padding(paddingValues)
-        when (viewModel.screen) {
-            AppScreen.CREATE -> CreateScreen(viewModel, contentModifier)
-            AppScreen.GALLERY -> GalleryScreen(viewModel, contentModifier)
-            AppScreen.PLAYGROUND -> GptPlaygroundScreen(gptViewModel, contentModifier)
-            AppScreen.PRESETS -> PresetsScreen(viewModel, contentModifier)
-            AppScreen.SETTINGS -> SettingsScreen(viewModel, contentModifier)
+        saveableStateHolder.SaveableStateProvider(viewModel.screen.name) {
+            when (viewModel.screen) {
+                AppScreen.CREATE -> CreateScreen(viewModel, contentModifier)
+                AppScreen.GALLERY -> GalleryScreen(viewModel, contentModifier)
+                AppScreen.PLAYGROUND -> GptPlaygroundScreen(gptViewModel, contentModifier)
+                AppScreen.PRESETS -> PresetsScreen(viewModel, contentModifier)
+                AppScreen.SETTINGS -> SettingsScreen(viewModel, contentModifier)
+            }
         }
     }
 }

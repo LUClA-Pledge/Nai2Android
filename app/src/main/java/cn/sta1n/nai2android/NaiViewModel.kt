@@ -1825,10 +1825,11 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
         allGalleryImages = withContext(Dispatchers.IO) { database.listImages() }
         val availableIds = allGalleryImages.mapTo(mutableSetOf()) { it.id }
         gallerySelection = GallerySelection(gallerySelection.ids.intersect(availableIds))
-        availableArchiveTags = allGalleryImages
-            .flatMap { it.archiveTags }
-            .distinctBy { it.lowercase(Locale.ROOT) }
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+        availableArchiveTags = sortArchiveTags(
+            allGalleryImages
+                .flatMap { it.archiveTags }
+                .distinctBy { it.lowercase(Locale.ROOT) }
+        )
         applyGalleryFilters()
     }
 

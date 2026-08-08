@@ -1,5 +1,6 @@
 package cn.sta1n.nai2android
 
+import java.text.Collator
 import java.util.Locale
 
 data class ImageRecord(
@@ -190,6 +191,21 @@ fun sortImages(images: List<ImageRecord>, order: SortOrder): List<ImageRecord> {
         SortOrder.NEWEST_FIRST -> images.sortedWith(comparator.reversed())
         SortOrder.OLDEST_FIRST -> images.sortedWith(comparator)
     }
+}
+
+/** 是否为汉字（CJK 统一表意文字及扩展区 A/兼容区） */
+private fun Char.isHan(): Boolean = this in '\u4E00'..'\u9FFF' ||
+    this in '\u3400'..'\u4DBF' ||
+    this in '\uF900'..'\uFAFF'
+
+/**
+ * 归档 tag 排序：汉字开头的按拼音（首字字母序）排前，英文/数字/符号开头的按大小写不敏感字母序排后。
+ * 拼音规则来自 zh 区域设置的 Collator（Android 与 JVM 均由 ICU/CLDR 提供，顺序一致）。
+ */
+fun sortArchiveTags(tags: List<String>): List<String> {
+    val pinyinCollator = Collator.getInstance(Locale.CHINA)
+    val (chinese, others) = tags.partition { it.firstOrNull()?.isHan() == true }
+    return chinese.sortedWith(pinyinCollator) + others.sortedWith(String.CASE_INSENSITIVE_ORDER)
 }
 
 fun generationCostForSize(size: String): Int = when (size) {

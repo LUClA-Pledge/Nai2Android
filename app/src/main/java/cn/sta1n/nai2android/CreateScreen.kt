@@ -51,6 +51,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -697,9 +698,21 @@ private fun NumberField(
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // 本地文本状态：允许清空 / 自由编辑，输入过程不被表单值回写打断。
+    // 表单值只在外部改动（预设 / LLM 工具）且本地文本无法解析或数值不一致时同步。
+    var text by rememberSaveable(label) { mutableStateOf(value) }
+    LaunchedEffect(value) {
+        val parsed = text.toDoubleOrNull()
+        if (parsed == null || parsed != value.toDoubleOrNull()) {
+            text = value
+        }
+    }
     OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
+        value = text,
+        onValueChange = { newText ->
+            text = newText
+            onValueChange(newText)
+        },
         label = { Text(label) },
         singleLine = true,
         shape = MaterialTheme.shapes.small,

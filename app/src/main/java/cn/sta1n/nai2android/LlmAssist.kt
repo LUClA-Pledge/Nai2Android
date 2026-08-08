@@ -18,12 +18,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -618,14 +619,14 @@ private fun LlmChatInputBar(viewModel: NaiViewModel) {
     var input by remember { mutableStateOf("") }
     var showImagePicker by remember { mutableStateOf(false) }
     val caps = viewModel.llmActiveCapabilities
-    val imeVisible = WindowInsets.isImeVisible
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .imePadding()
-            // 键盘收起时补导航栏高度，键盘弹出时导航栏已被键盘覆盖，不再叠加
-            .then(if (imeVisible) Modifier else Modifier.navigationBarsPadding())
+            // 键盘与导航栏统一取较大者：键盘弹出时避开键盘，收起时补导航栏高度。
+            // 不再依赖 isImeVisible 条件切换——Dialog 多窗口（如图片选择器）下该状态
+            // 会滞后/误判，导致键盘或导航栏把输入栏埋出屏幕
+            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {

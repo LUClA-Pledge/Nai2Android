@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,8 +48,9 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun SettingsScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
-    var url by remember { mutableStateOf(viewModel.baseUrl) }
-    var token by remember { mutableStateOf(viewModel.accessToken) }
+    // rememberSaveable：切走再切回（SaveableStateHolder）或旋转时不丢失正在编辑的内容
+    var url by rememberSaveable { mutableStateOf(viewModel.baseUrl) }
+    var token by rememberSaveable { mutableStateOf(viewModel.accessToken) }
     val connected = viewModel.balance != null
 
     Column(

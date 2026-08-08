@@ -9,3 +9,6 @@ captures/
 keystore.properties
 *.keystore
 
+
+# Mimosa 安全扫描工具目录
+.mimosa/

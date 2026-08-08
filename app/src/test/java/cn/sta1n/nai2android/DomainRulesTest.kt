@@ -31,6 +31,27 @@ class DomainRulesTest {
     }
 
     @Test
+    fun sort_archive_tags_puts_chinese_first_by_pinyin_then_latin() {
+        val tags = listOf("banana", "白", "2B", "Apple", "香蕉", "爱")
+
+        assertEquals(listOf("爱", "白", "香蕉", "2B", "Apple", "banana"), sortArchiveTags(tags))
+    }
+
+    @Test
+    fun sort_archive_tags_orders_same_first_char_by_full_pinyin() {
+        // 首字都是"安"，继续按完整拼音：倍(bei) < 娜(na) < 室(shi)
+        val tags = listOf("安室", "安倍", "安娜")
+
+        assertEquals(listOf("安倍", "安娜", "安室"), sortArchiveTags(tags))
+    }
+
+    @Test
+    fun sort_archive_tags_handles_empty_and_latin_only_lists() {
+        assertEquals(emptyList(), sortArchiveTags(emptyList()))
+        assertEquals(listOf("2B", "Apple", "banana"), sortArchiveTags(listOf("banana", "2B", "Apple")))
+    }
+
+    @Test
     fun generation_cost_matches_site_size_rules() {
         assertEquals(1, generationCostForSize("竖图"))
         assertEquals(15, generationCostForSize("2K横图"))
