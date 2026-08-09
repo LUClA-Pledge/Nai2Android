@@ -5,6 +5,7 @@ LLM 接口格式自测脚本（OpenAI 兼容 Chat Completions）
 用法：python scripts/llm_format_test.py
 """
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
@@ -13,7 +14,10 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 BASE = "https://opencode.ai/zen/go/v1"
-KEY = "sk-S8glSCdjguixYpZVlNJhfAGIAekx21cPhx3Fp7qthGO8vwc9K8MBkZKN07D8xm7d"
+# 密钥从环境变量读取，禁止写入仓库
+KEY = os.environ.get("LLM_TEST_API_KEY") or ""
+if not KEY:
+    sys.exit("缺少 LLM_TEST_API_KEY 环境变量（原硬编码密钥已从仓库移除）")
 MODEL = "deepseek-v4-flash"  # 注意：实际模型 ID 带连字符，写 deepseekv4flash 会报 ModelError
 BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
