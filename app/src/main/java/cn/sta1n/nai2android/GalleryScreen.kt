@@ -34,12 +34,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
@@ -77,22 +82,26 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -696,8 +705,19 @@ private fun ImageDetailDialog(
 ) {
     var tags by remember(image.id) { mutableStateOf(archiveTagsText(image.archiveTags)) }
     val context = LocalContext.current
-    val hasPrev = currentIndex > 0
-    val hasNext = currentIndex < images.size - 1
+    val scope = rememberCoroutineScope()
+    // 图片区横向翻页器：左右滑动切换图片（跟手 + 回弹动画），停稳后同步父级 selectedIndex
+    val pageCount by rememberUpdatedState(images.size)
+    val pagerState = rememberPagerState(
+        initialPage = currentIndex.coerceIn(0, (images.size - 1).coerceAtLeast(0)),
+        pageCount = { pageCount }
+    )
+    LaunchedEffect(pagerState.settledPage) {
+        if (pagerState.settledPage != currentIndex) onNavigate(pagerState.settledPage)
+    }
+    val pagerPage = pagerState.currentPage
+    val hasPrev = pagerPage > 0
+    val hasNext = pagerPage < images.size - 1
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -731,18 +751,26 @@ private fun ImageDetailDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Image with navigation arrows
+                // 图片：可左右滑动切换，点图进全屏
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    LocalImage(
-                        uri = image.localUri,
-                        resolver = resolver,
+                    HorizontalPager(
+                        state = pagerState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable { onFullScreen() },
-                        preserveAspectRatio = true
-                    )
+                            .animateContentSize()
+                    ) { page ->
+                        val pageImage = images[page]
+                        LocalImage(
+                            uri = pageImage.localUri,
+                            resolver = resolver,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable { onFullScreen() },
+                            preserveAspectRatio = true
+                        )
+                    }
                     if (hasPrev) {
                         Surface(
                             modifier = Modifier
@@ -751,7 +779,10 @@ private fun ImageDetailDialog(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.background.copy(alpha = 0.7f)
                         ) {
-                            IconButton(onClick = { onNavigate(currentIndex - 1) }) {
+                            // 箭头点击：立即切换（无滑动动画）；滑动手势仍带跟手动画
+                            IconButton(onClick = {
+                                scope.launch { pagerState.scrollToPage(pagerPage - 1) }
+                            }) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "上一张")
                             }
                         }
@@ -764,7 +795,9 @@ private fun ImageDetailDialog(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.background.copy(alpha = 0.7f)
                         ) {
-                            IconButton(onClick = { onNavigate(currentIndex + 1) }) {
+                            IconButton(onClick = {
+                                scope.launch { pagerState.scrollToPage(pagerPage + 1) }
+                            }) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "下一张")
                             }
                         }
@@ -950,9 +983,13 @@ private fun FullScreenImageViewer(
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
     var showControls by remember { mutableStateOf(true) }
-    var dragAccum by remember { mutableFloatStateOf(0f) }
-    val density = LocalDensity.current
-    val swipeThreshold = with(density) { 80.dp.toPx() }
+    val scope = rememberCoroutineScope()
+    val pageCount by rememberUpdatedState(images.size)
+    // 横向翻页器：左右滑动切换图片（跟手 + 回弹 + 惯性动画），替代原来的"拖过阈值直接跳图"
+    val pagerState = rememberPagerState(
+        initialPage = initialIndex.coerceIn(0, (images.size - 1).coerceAtLeast(0)),
+        pageCount = { pageCount }
+    )
 
     fun resetTransform() {
         scale = 1f
@@ -960,12 +997,12 @@ private fun FullScreenImageViewer(
         offsetY = 0f
     }
 
-    fun goTo(index: Int) {
-        if (index in images.indices) {
+    // 滑动停稳后：记录当前页、重置缩放并通知父级
+    LaunchedEffect(pagerState.settledPage) {
+        if (pagerState.settledPage != currentIndex) {
+            currentIndex = pagerState.settledPage
             resetTransform()
-            dragAccum = 0f
-            currentIndex = index
-            onIndexChange(index)
+            onIndexChange(pagerState.settledPage)
         }
     }
 
@@ -985,31 +1022,35 @@ private fun FullScreenImageViewer(
             modifier = Modifier
                 .fillMaxSize()
                 .background(androidx.compose.ui.graphics.Color.Black)
-                .pointerInput(currentIndex) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        scale = (scale * zoom).coerceIn(1f, 5f)
-                        if (scale > 1f) {
-                            offsetX += pan.x
-                            offsetY += pan.y
-                        } else {
-                            offsetX = 0f
-                            offsetY = 0f
-                        }
-                    }
-                }
-                .pointerInput(currentIndex, scale) {
-                    if (scale <= 1f) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { dragAccum = 0f },
-                            onHorizontalDrag = { _, dragAmount -> dragAccum += dragAmount },
-                            onDragEnd = {
-                                when {
-                                    dragAccum > swipeThreshold -> goTo(currentIndex - 1)
-                                    dragAccum < -swipeThreshold -> goTo(currentIndex + 1)
-                                }
-                                dragAccum = 0f
+                .pointerInput(pagerState.currentPage) {
+                    // 缩放/平移手势：只在双指（捏合）或已放大时消费事件，
+                    // 单指横向拖动让给 Pager 做翻页，避免两个手势互抢
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var gestureZoom = 1f
+                        var gesturePan = Offset.Zero
+                        var handled = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.changes.none { it.pressed }) break
+                            val multiTouch = event.changes.count { it.pressed } > 1
+                            if (multiTouch || scale > 1f) {
+                                gestureZoom *= event.calculateZoom()
+                                gesturePan += event.calculatePan()
+                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                handled = true
                             }
-                        )
+                        }
+                        if (handled) {
+                            scale = (scale * gestureZoom).coerceIn(1f, 5f)
+                            if (scale > 1f) {
+                                offsetX += gesturePan.x
+                                offsetY += gesturePan.y
+                            } else {
+                                offsetX = 0f
+                                offsetY = 0f
+                            }
+                        }
                     }
                 }
                 .clickable(
@@ -1017,29 +1058,35 @@ private fun FullScreenImageViewer(
                     indication = null
                 ) { showControls = !showControls }
         ) {
-            // Image
-            val image = images[currentIndex]
-            val bitmap by produceState<Bitmap?>(initialValue = null, key1 = image.localUri) {
-                value = withContext(galleryImageDecodeDispatcher) {
-                    runCatching {
-                        decodeGalleryBitmap(Uri.parse(image.localUri), resolver)
-                    }.getOrNull()
+            // 图片页：缩放时禁用翻页，退出缩放后恢复左右滑
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = scale <= 1f,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                val image = images[page]
+                val bitmap by produceState<Bitmap?>(initialValue = null, key1 = image.localUri) {
+                    value = withContext(galleryImageDecodeDispatcher) {
+                        runCatching {
+                            decodeGalleryBitmap(Uri.parse(image.localUri), resolver)
+                        }.getOrNull()
+                    }
                 }
-            }
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap!!.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer(
-                            scaleX = scale,
-                            scaleY = scale,
-                            translationX = offsetX,
-                            translationY = offsetY
-                        )
-                )
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap!!.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(
+                                scaleX = scale,
+                                scaleY = scale,
+                                translationX = offsetX,
+                                translationY = offsetY
+                            )
+                    )
+                }
             }
 
             // Top bar (auto-hide)
@@ -1076,7 +1123,10 @@ private fun FullScreenImageViewer(
                         shape = CircleShape,
                         color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.5f)
                     ) {
-                        IconButton(onClick = { goTo(currentIndex - 1) }) {
+                        IconButton(onClick = {
+                            // 箭头点击：立即切换（无滑动动画）；滑动手势仍带跟手动画
+                            scope.launch { pagerState.scrollToPage(currentIndex - 1) }
+                        }) {
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "上一张",
@@ -1095,7 +1145,10 @@ private fun FullScreenImageViewer(
                         shape = CircleShape,
                         color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.5f)
                     ) {
-                        IconButton(onClick = { goTo(currentIndex + 1) }) {
+                        IconButton(onClick = {
+                            // 箭头点击：立即切换（无滑动动画）；滑动手势仍带跟手动画
+                            scope.launch { pagerState.scrollToPage(currentIndex + 1) }
+                        }) {
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowForward,
                                 contentDescription = "下一张",

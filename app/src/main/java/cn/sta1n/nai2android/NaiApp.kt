@@ -2,6 +2,8 @@ package cn.sta1n.nai2android
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -46,6 +48,33 @@ fun NaiApp(viewModel: NaiViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
     // 每个页面独立的可保存状态容器：切走时保存（滚动位置、输入草稿等 rememberSaveable 状态），切回时恢复
     val saveableStateHolder = rememberSaveableStateHolder()
+    // 底部导航视觉顺序（与 AppScreen 枚举顺序不一致，需显式映射页码）
+    val tabScreens = remember {
+        listOf(
+            AppScreen.CREATE,
+            AppScreen.GALLERY,
+            AppScreen.PLAYGROUND,
+            AppScreen.PRESETS,
+            AppScreen.SETTINGS
+        )
+    }
+    // 内容区横向翻页器：左右滑动切换 Tab，与 viewModel.screen 双向同步
+    val pagerState = rememberPagerState(
+        initialPage = tabScreens.indexOf(viewModel.screen).coerceAtLeast(0),
+        pageCount = { tabScreens.size }
+    )
+    // 外部切换（点击导航栏 / 页面内部跳转）→ 动画滑动到对应页
+    LaunchedEffect(viewModel.screen) {
+        val target = tabScreens.indexOf(viewModel.screen)
+        if (target >= 0 && pagerState.currentPage != target) {
+            pagerState.animateScrollToPage(target)
+        }
+    }
+    // 手势滑动停稳后 → 写回选中状态（保留 GALLERY/PRESETS 的刷新副作用）
+    LaunchedEffect(pagerState.settledPage) {
+        val settled = tabScreens[pagerState.settledPage]
+        if (viewModel.screen != settled) viewModel.selectScreen(settled)
+    }
     LaunchedEffect(Unit) {
         viewModel.notifications.collect { message ->
             snackbarHostState.showSnackbar(message)
@@ -74,7 +103,8 @@ fun NaiApp(viewModel: NaiViewModel) {
                 },
                 title = {
                     Text(
-                        screenTitle(viewModel.screen),
+                        // 滑动停稳后标题跟随目标 Tab（切页动画期间保持旧标题）
+                        screenTitle(tabScreens[pagerState.settledPage]),
                         fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
                     )
                 },
@@ -112,13 +142,19 @@ fun NaiApp(viewModel: NaiViewModel) {
         val contentModifier = Modifier
             .fillMaxSize()
             .padding(paddingValues)
-        saveableStateHolder.SaveableStateProvider(viewModel.screen.name) {
-            when (viewModel.screen) {
-                AppScreen.CREATE -> CreateScreen(viewModel, contentModifier)
-                AppScreen.GALLERY -> GalleryScreen(viewModel, contentModifier)
-                AppScreen.PLAYGROUND -> GptPlaygroundScreen(gptViewModel, contentModifier)
-                AppScreen.PRESETS -> PresetsScreen(viewModel, contentModifier)
-                AppScreen.SETTINGS -> SettingsScreen(viewModel, contentModifier)
+        HorizontalPager(
+            state = pagerState,
+            modifier = contentModifier
+        ) { page ->
+            val screen = tabScreens[page]
+            saveableStateHolder.SaveableStateProvider(screen.name) {
+                when (screen) {
+                    AppScreen.CREATE -> CreateScreen(viewModel, Modifier.fillMaxSize())
+                    AppScreen.GALLERY -> GalleryScreen(viewModel, Modifier.fillMaxSize())
+                    AppScreen.PLAYGROUND -> GptPlaygroundScreen(gptViewModel, Modifier.fillMaxSize())
+                    AppScreen.PRESETS -> PresetsScreen(viewModel, Modifier.fillMaxSize())
+                    AppScreen.SETTINGS -> SettingsScreen(viewModel, Modifier.fillMaxSize())
+                }
             }
         }
     }
