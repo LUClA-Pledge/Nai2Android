@@ -35,7 +35,12 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(
                 generation_sampler TEXT NOT NULL DEFAULT '',
                 generation_cost INTEGER NOT NULL DEFAULT 0,
                 generation_nocache TEXT NOT NULL DEFAULT '',
-                generation_noise_schedule TEXT NOT NULL DEFAULT ''
+                generation_noise_schedule TEXT NOT NULL DEFAULT '',
+                character_tags TEXT NOT NULL DEFAULT '',
+                clothing_tags TEXT NOT NULL DEFAULT '',
+                action_tags TEXT NOT NULL DEFAULT '',
+                composition_tags TEXT NOT NULL DEFAULT '',
+                expression_tags TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -48,7 +53,12 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(
                 artist TEXT NOT NULL,
                 negative_prompt TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL
+                updated_at INTEGER NOT NULL,
+                character_tags TEXT NOT NULL DEFAULT '',
+                clothing_tags TEXT NOT NULL DEFAULT '',
+                action_tags TEXT NOT NULL DEFAULT '',
+                composition_tags TEXT NOT NULL DEFAULT '',
+                expression_tags TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -92,6 +102,31 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(
         if (oldVersion < 7) {
             db.execSQL("ALTER TABLE image_records ADD COLUMN expression_tags TEXT NOT NULL DEFAULT ''")
             db.execSQL("ALTER TABLE presets ADD COLUMN expression_tags TEXT NOT NULL DEFAULT ''")
+        }
+        if (oldVersion < 8) {
+            // v7 之前版本的 onCreate 漏掉了分块 tag 列,导致全新安装的库读取图片记录时崩溃;
+            // 版本号相同不会触发 onUpgrade,因此 bump 到 8 并在此幂等地补列(已存在则跳过)
+            addColumnIfMissing(db, "image_records", "character_tags")
+            addColumnIfMissing(db, "image_records", "clothing_tags")
+            addColumnIfMissing(db, "image_records", "action_tags")
+            addColumnIfMissing(db, "image_records", "composition_tags")
+            addColumnIfMissing(db, "image_records", "expression_tags")
+            addColumnIfMissing(db, "presets", "character_tags")
+            addColumnIfMissing(db, "presets", "clothing_tags")
+            addColumnIfMissing(db, "presets", "action_tags")
+            addColumnIfMissing(db, "presets", "composition_tags")
+            addColumnIfMissing(db, "presets", "expression_tags")
+        }
+    }
+
+    private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String) {
+        // 表名/列名均来自内部常量,直接拼接查询
+        val exists = db.rawQuery(
+            "SELECT 1 FROM pragma_table_info('$table') WHERE name = '$column'",
+            null
+        ).use { it.moveToFirst() }
+        if (!exists) {
+            db.execSQL("ALTER TABLE $table ADD COLUMN $column TEXT NOT NULL DEFAULT ''")
         }
     }
 
@@ -308,7 +343,7 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(
 
     private companion object {
         const val DATABASE_NAME = "nai2android.db"
-        const val DATABASE_VERSION = 7
+        const val DATABASE_VERSION = 8
         const val TAG_SEPARATOR = "\u001F"
 
         fun encodeTags(tags: List<String>): String = tags.joinToString(TAG_SEPARATOR)

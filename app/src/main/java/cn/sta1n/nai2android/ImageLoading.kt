@@ -11,6 +11,8 @@ import java.io.FileInputStream
 import java.io.InputStream
 
 internal const val GALLERY_THUMBNAIL_MAX_DIMENSION = 480
+/** 图库加载后预解码到缓存的缩略图数量:覆盖首屏可见网格 + 少量滚动缓冲 */
+internal const val GALLERY_THUMBNAIL_PREFETCH_COUNT = 16
 internal val galleryImageDecodeDispatcher = Dispatchers.IO.limitedParallelism(4)
 
 private const val THUMBNAIL_CACHE_SIZE_KIB = 64 * 1024

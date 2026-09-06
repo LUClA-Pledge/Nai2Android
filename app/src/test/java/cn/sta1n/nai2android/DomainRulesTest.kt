@@ -60,6 +60,24 @@ class DomainRulesTest {
     }
 
     @Test
+    fun generation_cost_charges_v5_model_minimum_per_image() {
+        // 与网站一致：V5 单张最低 5 点，2K/4K 仍按画幅计价
+        assertEquals(5, generationCostForSize("竖图", V5_MODEL))
+        assertEquals(5, generationCostForSize("横图", V5_MODEL))
+        assertEquals(15, generationCostForSize("2K方图", V5_MODEL))
+        assertEquals(25, generationCostForSize("4K竖图", V5_MODEL))
+        assertEquals(1, generationCostForSize("竖图", V4_5_MODEL))
+    }
+
+    @Test
+    fun nai_model_list_exposes_site_model_options() {
+        assertEquals(listOf(V4_5_MODEL, V5_MODEL), NAI_MODELS.map { it.first })
+        assertEquals("V4.5 完整版", naiModelDisplayName(V4_5_MODEL))
+        assertEquals("V5 完整版", naiModelDisplayName(V5_MODEL))
+        assertEquals("unknown-model", naiModelDisplayName("unknown-model"))
+    }
+
+    @Test
     fun generation_form_maps_to_site_job_contract() {
         val payload = GenerationForm(
             characterTags = "  1girl, rain  ",

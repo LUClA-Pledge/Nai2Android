@@ -4,7 +4,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Context
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +37,8 @@ import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
@@ -48,6 +54,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -81,6 +88,14 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
     val resolver = LocalContext.current.contentResolver
     var showRequestPreview by remember { mutableStateOf(false) }
     var showLlmChat by remember { mutableStateOf(false) }
+    var styleLibraryExpanded by rememberSaveable { mutableStateOf(false) }
+    var styleToRemove by remember { mutableStateOf<StylePreset?>(null) }
+    // 预览图全屏查看：-1 关闭，否则为当前浏览图在 previewImages 中的下标
+    var fullScreenInitialIndex by remember { mutableStateOf(-1) }
+    // 展开后的网格行：预先分块，供 LazyColumn 的 items 使用（builder 内不能调用 remember）
+    val styleRows = remember(viewModel.stylePresets) {
+        viewModel.stylePresets.chunked(STYLE_LIBRARY_GRID_COLUMNS)
+    }
     Box(modifier = modifier) {
     LazyColumn(
         modifier = Modifier
@@ -135,64 +150,45 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
             }
         }
 
-        if (viewModel.stylePresets.isNotEmpty()) {
-            item {
-                StudioCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text("风格库", fontWeight = FontWeight.Bold)
-                        Text(
-                            "来自 luoheyan.xyz 的社区风格预设，点击一键套用",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 12.sp
-                        )
-                    }
-                    Text(
-                        "${viewModel.stylePresets.size} 个",
-                        color = MaterialTheme.colorScheme.primary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    viewModel.stylePresets.forEach { style ->
-                        Column(
-                            modifier = Modifier
-                                .width(100.dp)
-                                .clickable { viewModel.applyStylePreset(style) },
-                            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            AsyncImage(
-                                model = style.imageUrl,
-                                contentDescription = style.name,
-                                modifier = Modifier
-                                    .size(100.dp)
-                                    .clip(RoundedCornerShape(10.dp)),
-                                contentScale = ContentScale.Crop
-                            )
-                            Text(
-                                style.name,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontWeight = FontWeight.Medium
+        if (viewModel.stylePresets.isNotEmpty() || viewModel.isStyleLibraryLoading) {
+            item(key = "style_library_header") {
+                StyleLibraryHeaderCard(
+                    styles = viewModel.stylePresets,
+                    loading = viewModel.isStyleLibraryLoading,
+                    newlyAddedIds = viewModel.newlyAddedStyleIds,
+                    missingIds = viewModel.styleIdsMissingOnRemote,
+                    expanded = styleLibraryExpanded,
+                    onToggleExpanded = { styleLibraryExpanded = !styleLibraryExpanded },
+                    onApply = viewModel::applyStylePreset,
+                    onLongPress = { styleToRemove = it }
+                )
+            }
+            // 展开后的网格：按行拆成独立 item 懒加载，避免两百多个 cell 一次性组合
+            if (styleLibraryExpanded && styleRows.isNotEmpty()) {
+                items(
+                    count = styleRows.size,
+                    key = { rowIndex -> "style_library_row_$rowIndex" }
+                ) { rowIndex ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        styleRows[rowIndex].forEach { style ->
+                            StyleLibraryCell(
+                                style = style,
+                                isNew = style.id in viewModel.newlyAddedStyleIds,
+                                isMissing = style.id in viewModel.styleIdsMissingOnRemote,
+                                onApply = { viewModel.applyStylePreset(style) },
+                                onLongPress = { styleToRemove = style },
+                                modifier = Modifier.weight(1f)
                             )
                         }
+                        repeat(STYLE_LIBRARY_GRID_COLUMNS - styleRows[rowIndex].size) {
+                            Spacer(Modifier.weight(1f))
+                        }
                     }
-                }
-                }
-            }
-        } else if (viewModel.isStyleLibraryLoading) {
-            item {
-                StudioCard {
-                    Text("正在加载风格库…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                 }
             }
         }
@@ -291,6 +287,14 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
             StudioCard {
             StudioSectionHeader("03", "生成参数", "画幅越大，消耗的额度越高")
             DropdownField(
+                label = "模型",
+                value = naiModelDisplayName(viewModel.effectiveModel),
+                options = NAI_MODELS.map { it.second },
+                onValueChange = { display ->
+                    NAI_MODELS.firstOrNull { it.second == display }?.first?.let(viewModel::selectModel)
+                }
+            )
+            DropdownField(
                 label = "画幅 / 分辨率",
                 value = form.size,
                 options = listOf("竖图", "横图", "方图", "2K竖图", "2K横图", "2K方图", "4K竖图", "4K横图", "4K方图"),
@@ -358,6 +362,10 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
                     },
                     onExport = {
                         viewModel.currentGeneratedImage?.let { viewModel.saveGeneratedImageToDevice(it) }
+                    },
+                    onOpenFullScreen = { image ->
+                        val index = viewModel.previewImages.indexOfFirst { it.id == image.id }
+                        if (index >= 0) fullScreenInitialIndex = index
                     }
                 )
             }
@@ -406,7 +414,7 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
                     Icon(Icons.Filled.AutoAwesome, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "生成 ${form.normalizedBatchCount()} 张 · ${generationCostForSize(form.size) * form.normalizedBatchCount()} 点",
+                        "生成 ${form.normalizedBatchCount()} 张 · ${generationCostForSize(form.size, viewModel.effectiveModel) * form.normalizedBatchCount()} 点",
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -429,11 +437,11 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
     }
 
     if (showRequestPreview) {
-        val previewJson = remember(form, viewModel.accessToken, viewModel.serviceSettings) {
+        val previewJson = remember(form, viewModel.accessToken, viewModel.serviceSettings, viewModel.effectiveModel) {
             // 与提交一致：反向提示词为空/"默认"时展示服务端默认值
             viewModel.submissionForm().buildRequestPreview(
                 token = viewModel.accessToken.ifBlank { "（未设置密钥）" },
-                model = viewModel.serviceSettings?.defaultModel ?: "nai-diffusion-4-5-full"
+                model = viewModel.effectiveModel
             )
         }
         AlertDialog(
@@ -456,6 +464,232 @@ fun CreateScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
                 }
             }
         )
+    }
+
+    styleToRemove?.let { target ->
+        AlertDialog(
+            onDismissRequest = { styleToRemove = null },
+            title = { Text("移除风格", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("确定从风格库移除「${target.name}」吗？之后刷新风格库也不会自动恢复。")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.removeStylePreset(target)
+                    styleToRemove = null
+                }) { Text("移除") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { styleToRemove = null }) { Text("取消") }
+            }
+        )
+    }
+
+    // 预览图全屏查看（与图库同一查看器：翻页 / 捏合 / 双击缩放）
+    if (fullScreenInitialIndex >= 0 && viewModel.previewImages.isNotEmpty()) {
+        FullScreenImageViewer(
+            images = viewModel.previewImages,
+            initialIndex = fullScreenInitialIndex.coerceIn(0, viewModel.previewImages.size - 1),
+            resolver = resolver,
+            onDismiss = {
+                // 关闭时把预览区选中同步到当前浏览的图（与图库关闭后定位一致）
+                viewModel.previewImages.getOrNull(fullScreenInitialIndex)?.let {
+                    viewModel.selectGeneratedImage(it.id)
+                }
+                fullScreenInitialIndex = -1
+            },
+            onIndexChange = { fullScreenInitialIndex = it }
+        )
+    }
+}
+
+/** 风格库展开网格的列数 */
+private const val STYLE_LIBRARY_GRID_COLUMNS = 3
+
+/** 收起状态下横向预览的风格数量 */
+private const val STYLE_LIBRARY_COLLAPSED_PREVIEW = 12
+
+@Composable
+private fun StyleLibraryHeaderCard(
+    styles: List<StylePreset>,
+    loading: Boolean,
+    newlyAddedIds: Set<Int>,
+    missingIds: Set<Int>,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    onApply: (StylePreset) -> Unit,
+    onLongPress: (StylePreset) -> Unit
+) {
+    StudioCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text("风格库", fontWeight = FontWeight.Bold)
+                Text(
+                    "来自 luoheyan.xyz 的社区风格预设，点击套用，长按移除",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+            }
+            IconButton(onClick = onToggleExpanded) {
+                Icon(
+                    if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = if (expanded) "收起风格库" else "展开风格库"
+                )
+            }
+        }
+        if (newlyAddedIds.isNotEmpty() || missingIds.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (newlyAddedIds.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            "本次新增 ${newlyAddedIds.size}",
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                if (missingIds.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Text(
+                            "原网页已删除 ${missingIds.size}",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+        }
+        if (loading && styles.isEmpty()) {
+            Text("正在加载风格库…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+        } else if (!expanded) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                styles.take(STYLE_LIBRARY_COLLAPSED_PREVIEW).forEach { style ->
+                    StyleLibraryCell(
+                        style = style,
+                        isNew = style.id in newlyAddedIds,
+                        isMissing = style.id in missingIds,
+                        onApply = { onApply(style) },
+                        onLongPress = { onLongPress(style) },
+                        modifier = Modifier.width(100.dp)
+                    )
+                }
+            }
+            if (styles.size > STYLE_LIBRARY_COLLAPSED_PREVIEW) {
+                Text(
+                    "共 ${styles.size} 个风格，展开查看全部",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp
+                )
+            }
+        }
+    }
+}
+
+/** 风格卡片：新增高亮 + NEW 角标；远端已下架置灰 + 标记；长按弹出移除确认 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun StyleLibraryCell(
+    style: StylePreset,
+    isNew: Boolean,
+    isMissing: Boolean,
+    onApply: () -> Unit,
+    onLongPress: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.combinedClickable(
+            onClick = onApply,
+            onLongClick = onLongPress
+        ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box {
+            AsyncImage(
+                model = style.imageUrl,
+                contentDescription = style.name,
+                contentScale = ContentScale.Crop,
+                alpha = if (isMissing) 0.4f else 1f,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .then(
+                        if (isNew) {
+                            Modifier.border(
+                                width = 2.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+            )
+            if (isNew) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(5.dp),
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.primary
+                ) {
+                    Text(
+                        "NEW",
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            }
+            if (isMissing) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp),
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(
+                        "已下架",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
+        Text(
+            style.name,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            fontWeight = FontWeight.Medium
+        )
+        if (isMissing) {
+            Text(
+                "原网页已删除",
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -543,7 +777,8 @@ private fun CurrentGenerationPreview(
     resolver: ContentResolver,
     onSelect: (String) -> Unit,
     onArchive: () -> Unit,
-    onExport: () -> Unit
+    onExport: () -> Unit,
+    onOpenFullScreen: (ImageRecord) -> Unit = {}
 ) {
     StudioCard {
         Row(
@@ -599,7 +834,9 @@ private fun CurrentGenerationPreview(
             LocalImage(
                 uri = selectedImage.localUri,
                 resolver = resolver,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenFullScreen(selectedImage) },
                 preserveAspectRatio = true
             )
             Text(

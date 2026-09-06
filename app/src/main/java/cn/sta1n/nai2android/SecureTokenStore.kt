@@ -85,9 +85,17 @@ class AppSettingsStore(context: Context) {
             preferences.edit().putString(BASE_URL_KEY, value.trim().trimEnd('/')).apply()
         }
 
+    /** 首页选择的生图模型；空串表示跟随服务端默认模型 */
+    var selectedModel: String
+        get() = preferences.getString(SELECTED_MODEL_KEY, "").orEmpty()
+        set(value) {
+            preferences.edit().putString(SELECTED_MODEL_KEY, value).apply()
+        }
+
     private companion object {
         const val PREFERENCES = "nai2android_app_settings"
         const val BASE_URL_KEY = "base_url"
+        const val SELECTED_MODEL_KEY = "selected_model"
     }
 }
 

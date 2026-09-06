@@ -26,6 +26,9 @@ data class StylePreset(
 object StyleLibraryClient {
     private const val BASE_URL = "https://lib.luoheyan.xyz"
     private const val CACHE_FILE = "style_library_cache.json"
+    private const val META_PREFS = "style_library_meta"
+    private const val KEY_MANUALLY_REMOVED = "manually_removed_ids"
+    private const val KEY_SEEN_IDS = "seen_style_ids"
 
     fun loadFromLocal(context: Context): List<StylePreset> {
         val file = File(context.filesDir, CACHE_FILE)
@@ -62,10 +65,33 @@ object StyleLibraryClient {
         File(context.filesDir, CACHE_FILE).writeText(JSONObject().put("items", arr).toString())
     }
 
-    fun mergeStyles(local: List<StylePreset>, remote: List<StylePreset>): List<StylePreset> {
-        val localIds = local.map { it.id }.toSet()
-        val newOnes = remote.filter { it.id !in localIds }
-        return if (newOnes.isEmpty()) local else local + newOnes
+    /** 用户手动移除的风格 id：同步时不再加回 */
+    fun loadManuallyRemovedIds(context: Context): Set<Int> {
+        val prefs = context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+        return prefs.getStringSet(KEY_MANUALLY_REMOVED, emptySet())
+            .orEmpty()
+            .mapNotNull { it.toIntOrNull() }
+            .toSet()
+    }
+
+    fun addManuallyRemovedId(context: Context, id: Int) {
+        val prefs = context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+        val updated = prefs.getStringSet(KEY_MANUALLY_REMOVED, emptySet()).orEmpty() + id.toString()
+        prefs.edit().putStringSet(KEY_MANUALLY_REMOVED, updated).apply()
+    }
+
+    /** 上次刷新时见过的远端风格 id：用于识别"本次启动新增" */
+    fun loadSeenStyleIds(context: Context): Set<Int> {
+        val prefs = context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+        return prefs.getStringSet(KEY_SEEN_IDS, emptySet())
+            .orEmpty()
+            .mapNotNull { it.toIntOrNull() }
+            .toSet()
+    }
+
+    fun saveSeenStyleIds(context: Context, ids: Set<Int>) {
+        val prefs = context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putStringSet(KEY_SEEN_IDS, ids.map(Int::toString).toSet()).apply()
     }
 
     suspend fun fetchStyles(): List<StylePreset> = withContext(Dispatchers.IO) {

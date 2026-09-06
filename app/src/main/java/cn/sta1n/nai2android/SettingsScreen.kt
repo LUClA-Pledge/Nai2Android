@@ -216,6 +216,10 @@ fun SettingsScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
                 viewModel.serviceSettings?.defaultModel ?: "nai-diffusion-4-5-full"
             )
             SettingRow(
+                "首页选择的模型",
+                "${naiModelDisplayName(viewModel.effectiveModel)}（可在创作页生成参数中切换）"
+            )
+            SettingRow(
                 "默认 artist",
                 if (viewModel.serviceSettings?.defaultArtist?.isNotBlank() == true) {
                     "网站默认 artist 已读取"

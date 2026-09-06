@@ -208,11 +208,25 @@ fun sortArchiveTags(tags: List<String>): List<String> {
     return chinese.sortedWith(pinyinCollator) + others.sortedWith(String.CASE_INSENSITIVE_ORDER)
 }
 
-fun generationCostForSize(size: String): Int = when (size) {
-    "2K竖图", "2K横图", "2K方图" -> 15
-    "4K竖图", "4K横图", "4K方图" -> 25
-    else -> 1
+fun generationCostForSize(size: String, model: String = "nai-diffusion-4-5-full"): Int {
+    val sizeCost = when (size) {
+        "2K竖图", "2K横图", "2K方图" -> 15
+        "4K竖图", "4K横图", "4K方图" -> 25
+        else -> 1
+    }
+    // 与网站一致：V5 模型单张最低 5 点
+    return maxOf(sizeCost, generationCostForModel(model))
 }
+
+fun generationCostForModel(model: String): Int = if (model == V5_MODEL) 5 else 1
+
+/** 服务端可选的生图模型（与网页端下拉框一致），pair 为 (接口值, 显示名) */
+const val V4_5_MODEL = "nai-diffusion-4-5-full"
+const val V5_MODEL = "nai-diffusion-5-full"
+val NAI_MODELS = listOf(V4_5_MODEL to "V4.5 完整版", V5_MODEL to "V5 完整版")
+
+fun naiModelDisplayName(model: String): String =
+    NAI_MODELS.firstOrNull { it.first == model }?.second ?: model
 
 fun GenerationForm.normalizedBatchCount(): Int = batchCount.coerceIn(1, MAX_CONCURRENT_GENERATIONS)
 
@@ -235,7 +249,7 @@ fun GenerationForm.toGenerationMetadata(model: String): GenerationMetadata = Gen
     scale = scale.coerceIn(1.0, 20.0),
     cfg = cfg.coerceIn(0.0, 1.0),
     sampler = sampler,
-    cost = generationCostForSize(size),
+    cost = generationCostForSize(size, model),
     nocache = "1",
     noiseSchedule = "karras"
 )

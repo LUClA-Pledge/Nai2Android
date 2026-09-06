@@ -52,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -525,7 +526,7 @@ private fun ResultSection(vm: GptViewModel) {
 @Composable
 private fun HistorySection(vm: GptViewModel) {
     if (vm.history.isEmpty()) return
-    var gptColumns by remember { mutableIntStateOf(1) }
+    var gptColumns by rememberSaveable { mutableIntStateOf(1) }
     StudioCard {
         Row(
             modifier = Modifier.fillMaxWidth(),

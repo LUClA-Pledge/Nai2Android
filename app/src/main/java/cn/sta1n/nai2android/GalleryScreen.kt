@@ -41,6 +41,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.pager.HorizontalPager
@@ -84,6 +85,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,12 +106,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** 详情图加载占位的高宽比估算值（NAI 生成图多为竖版） */
+private const val DETAIL_IMAGE_DEFAULT_HEIGHT_RATIO = 4f / 3f
+
 @Composable
 fun GalleryScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
     var selectedIndex by remember { mutableIntStateOf(-1) }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
     var fullScreenIndex by remember { mutableIntStateOf(-1) }
-    var columnCount by remember { mutableIntStateOf(2) }
+    var columnCount by rememberSaveable { mutableIntStateOf(2) }
     val resolver = LocalContext.current.contentResolver
     val images = viewModel.galleryImages
 
@@ -542,10 +547,14 @@ private fun GalleryTile(
                     modifier = Modifier.fillMaxSize()
                 )
                 if (selectionMode) {
+                    // 多列小图时按钮同步缩小，避免小图上顶着大对勾
+                    val checkPadding = if (compact) 4.dp else 8.dp
+                    val checkButtonSize = if (compact) 26.dp else 48.dp
+                    val checkIconSize = if (compact) 16.dp else 24.dp
                     Surface(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(8.dp),
+                            .padding(checkPadding),
                         shape = CircleShape,
                         color = if (selected) {
                             MaterialTheme.colorScheme.primary
@@ -553,10 +562,14 @@ private fun GalleryTile(
                             MaterialTheme.colorScheme.background.copy(alpha = 0.82f)
                         }
                     ) {
-                        IconButton(onClick = onToggleSelection) {
+                        IconButton(
+                            onClick = onToggleSelection,
+                            modifier = Modifier.size(checkButtonSize)
+                        ) {
                             Icon(
                                 Icons.Filled.Check,
                                 contentDescription = if (selected) "取消选择" else "选择",
+                                modifier = Modifier.size(checkIconSize),
                                 tint = if (selected) {
                                     MaterialTheme.colorScheme.onPrimary
                                 } else {
@@ -637,7 +650,8 @@ internal fun LocalImage(
     uri: String,
     resolver: ContentResolver,
     modifier: Modifier = Modifier,
-    preserveAspectRatio: Boolean = false
+    preserveAspectRatio: Boolean = false,
+    reservePlaceholderHeight: Boolean = false
 ) {
     val thumbnail = !preserveAspectRatio
     val cacheKey = if (thumbnail) "thumbnail:$uri" else "full:$uri"
@@ -680,11 +694,28 @@ internal fun LocalImage(
             )
         }
     } else {
-        Box(
-            modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("读取中…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (preserveAspectRatio && reservePlaceholderHeight) {
+            // 详情预览加载中：按常见竖版画幅估算占位高度，与解码完成后的高度接近，
+            // 避免高度从几 dp 突增触发 animateContentSize 的"抽屉式"拉出动画
+            BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+                val estimatedHeight = (maxWidth * DETAIL_IMAGE_DEFAULT_HEIGHT_RATIO).coerceIn(160.dp, 420.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(estimatedHeight)
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("读取中…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else {
+            Box(
+                modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("读取中…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
@@ -768,7 +799,8 @@ private fun ImageDetailDialog(
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .clickable { onFullScreen() },
-                            preserveAspectRatio = true
+                            preserveAspectRatio = true,
+                            reservePlaceholderHeight = true
                         )
                     }
                     if (hasPrev) {
@@ -966,198 +998,6 @@ private fun TagBlockCapsule(label: String, text: String, context: Context) {
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
             )
-        }
-    }
-}
-
-@Composable
-private fun FullScreenImageViewer(
-    images: List<ImageRecord>,
-    initialIndex: Int,
-    resolver: ContentResolver,
-    onDismiss: () -> Unit,
-    onIndexChange: (Int) -> Unit
-) {
-    var currentIndex by remember { mutableIntStateOf(initialIndex) }
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offsetX by remember { mutableFloatStateOf(0f) }
-    var offsetY by remember { mutableFloatStateOf(0f) }
-    var showControls by remember { mutableStateOf(true) }
-    val scope = rememberCoroutineScope()
-    val pageCount by rememberUpdatedState(images.size)
-    // 横向翻页器：左右滑动切换图片（跟手 + 回弹 + 惯性动画），替代原来的"拖过阈值直接跳图"
-    val pagerState = rememberPagerState(
-        initialPage = initialIndex.coerceIn(0, (images.size - 1).coerceAtLeast(0)),
-        pageCount = { pageCount }
-    )
-
-    fun resetTransform() {
-        scale = 1f
-        offsetX = 0f
-        offsetY = 0f
-    }
-
-    // 滑动停稳后：记录当前页、重置缩放并通知父级
-    LaunchedEffect(pagerState.settledPage) {
-        if (pagerState.settledPage != currentIndex) {
-            currentIndex = pagerState.settledPage
-            resetTransform()
-            onIndexChange(pagerState.settledPage)
-        }
-    }
-
-    // Auto-hide controls after 3s
-    LaunchedEffect(showControls, currentIndex) {
-        if (showControls) {
-            delay(3000)
-            showControls = false
-        }
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(androidx.compose.ui.graphics.Color.Black)
-                .pointerInput(pagerState.currentPage) {
-                    // 缩放/平移手势：只在双指（捏合）或已放大时消费事件，
-                    // 单指横向拖动让给 Pager 做翻页，避免两个手势互抢
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        var gestureZoom = 1f
-                        var gesturePan = Offset.Zero
-                        var handled = false
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            if (event.changes.none { it.pressed }) break
-                            val multiTouch = event.changes.count { it.pressed } > 1
-                            if (multiTouch || scale > 1f) {
-                                gestureZoom *= event.calculateZoom()
-                                gesturePan += event.calculatePan()
-                                event.changes.forEach { if (it.positionChanged()) it.consume() }
-                                handled = true
-                            }
-                        }
-                        if (handled) {
-                            scale = (scale * gestureZoom).coerceIn(1f, 5f)
-                            if (scale > 1f) {
-                                offsetX += gesturePan.x
-                                offsetY += gesturePan.y
-                            } else {
-                                offsetX = 0f
-                                offsetY = 0f
-                            }
-                        }
-                    }
-                }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { showControls = !showControls }
-        ) {
-            // 图片页：缩放时禁用翻页，退出缩放后恢复左右滑
-            HorizontalPager(
-                state = pagerState,
-                userScrollEnabled = scale <= 1f,
-                modifier = Modifier.fillMaxSize()
-            ) { page ->
-                val image = images[page]
-                val bitmap by produceState<Bitmap?>(initialValue = null, key1 = image.localUri) {
-                    value = withContext(galleryImageDecodeDispatcher) {
-                        runCatching {
-                            decodeGalleryBitmap(Uri.parse(image.localUri), resolver)
-                        }.getOrNull()
-                    }
-                }
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap!!.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer(
-                                scaleX = scale,
-                                scaleY = scale,
-                                translationX = offsetX,
-                                translationY = offsetY
-                            )
-                    )
-                }
-            }
-
-            // Top bar (auto-hide)
-            if (showControls) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "${currentIndex + 1} / ${images.size}",
-                        color = androidx.compose.ui.graphics.Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            Icons.Filled.Close,
-                            contentDescription = "关闭",
-                            tint = androidx.compose.ui.graphics.Color.White
-                        )
-                    }
-                }
-
-                // Left arrow
-                if (currentIndex > 0) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .padding(8.dp),
-                        shape = CircleShape,
-                        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.5f)
-                    ) {
-                        IconButton(onClick = {
-                            // 箭头点击：立即切换（无滑动动画）；滑动手势仍带跟手动画
-                            scope.launch { pagerState.scrollToPage(currentIndex - 1) }
-                        }) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "上一张",
-                                tint = androidx.compose.ui.graphics.Color.White
-                            )
-                        }
-                    }
-                }
-
-                // Right arrow
-                if (currentIndex < images.size - 1) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(8.dp),
-                        shape = CircleShape,
-                        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.5f)
-                    ) {
-                        IconButton(onClick = {
-                            // 箭头点击：立即切换（无滑动动画）；滑动手势仍带跟手动画
-                            scope.launch { pagerState.scrollToPage(currentIndex + 1) }
-                        }) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = "下一张",
-                                tint = androidx.compose.ui.graphics.Color.White
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }

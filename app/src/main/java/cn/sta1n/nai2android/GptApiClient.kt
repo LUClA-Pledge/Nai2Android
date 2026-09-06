@@ -23,7 +23,12 @@ data class GptApiConfig(
     val baseUrl: String = "https://api.openai.com/v1",
     val apiKey: String = "",
     val model: String = "gpt-image-1",
-    val timeout: Int = 120
+    /**
+     * 等待生成完成的读超时（秒）。图像接口是同步长请求：生成结束前服务端不返回任何字节，
+     * readTimeout 覆盖整个等待期。4K 图生成经常超过 2 分钟，默认值必须远大于此，
+     * 否则客户端先超时断开（服务端随后才生成完毕并记录日志），表现为"中断流"报错。
+     */
+    val timeout: Int = 600
 )
 
 data class GptImageResult(
@@ -165,7 +170,8 @@ object GptApiClient {
     private fun downloadImage(url: String): ByteArray {
         val connection = URI(url).toURL().openConnection() as HttpURLConnection
         connection.connectTimeout = 15_000
-        connection.readTimeout = 30_000
+        // 4K 图体积大（数十 MB），慢链路下单次 read 间隔可能远超普通请求
+        connection.readTimeout = 120_000
         connection.inputStream.use { return it.readBytes() }
     }
 

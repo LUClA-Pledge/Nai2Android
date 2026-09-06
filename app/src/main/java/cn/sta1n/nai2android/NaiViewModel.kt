@@ -102,6 +102,24 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var isStyleLibraryLoading by mutableStateOf(false)
         private set
+    /** 原网页已删除的风格 id（本地缓存中仍有，但远端列表已不含） */
+    var styleIdsMissingOnRemote by mutableStateOf<Set<Int>>(emptySet())
+        private set
+    /** 本次启动刷新发现的新增风格 id（仅本次会话高亮） */
+    var newlyAddedStyleIds by mutableStateOf<Set<Int>>(emptySet())
+        private set
+
+    /** 首页选择的生图模型；空串表示跟随服务端默认模型 */
+    var selectedModel by mutableStateOf(settingsStore.selectedModel)
+        private set
+
+    /** 实际提交使用的模型：手动选择优先，否则用服务端默认（未知默认值回退 V4.5，与网页端一致） */
+    val effectiveModel: String
+        get() = selectedModel.ifBlank {
+            serviceSettings?.defaultModel
+                ?.takeIf { known -> NAI_MODELS.any { it.first == known } }
+                ?: V4_5_MODEL
+        }
 
     // === LLM 改图助手 ===
     var llmProviders by mutableStateOf(loadLlmProviders())
@@ -274,7 +292,7 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
         val requestForm = submissionForm()
         val token = accessToken
         val client = NaiApiClient(baseUrl)
-        val model = serviceSettings?.defaultModel ?: "nai-diffusion-4-5-full"
+        val model = effectiveModel
         val sessionId = ++activeGenerationSessionId
         val batchNo = ++generationBatchCounter
         activeGenerationSessions += sessionId
@@ -717,20 +735,55 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             isStyleLibraryLoading = true
             val context = getApplication<Application>()
+            val removedIds = withContext(Dispatchers.IO) {
+                StyleLibraryClient.loadManuallyRemovedIds(context)
+            }
             val local = withContext(Dispatchers.IO) { StyleLibraryClient.loadFromLocal(context) }
+                .filter { it.id !in removedIds }
             if (local.isNotEmpty()) stylePresets = local
+
             val remote = StyleLibraryClient.fetchStyles()
             if (remote.isNotEmpty()) {
-                val merged = StyleLibraryClient.mergeStyles(stylePresets, remote)
-                if (merged.size != stylePresets.size) {
-                    stylePresets = merged
-                    withContext(Dispatchers.IO) { StyleLibraryClient.saveToLocal(context, merged) }
-                } else if (local.isEmpty()) {
-                    stylePresets = merged
-                    withContext(Dispatchers.IO) { StyleLibraryClient.saveToLocal(context, merged) }
+                val remoteIds = remote.map { it.id }.toSet()
+                // 原网页已删除：本地缓存中仍有、远端列表已不含（保留展示并标记，可手动移除）
+                styleIdsMissingOnRemote = local.map { it.id }.toSet() - remoteIds
+
+                // 新增高亮：远端有、上次刷新基线（seen）里没有的。seen 为空说明还没有基线
+                // （全新安装或老版本升级后首次启动），本次不高亮，从下次启动开始记录增量
+                val seenIds = withContext(Dispatchers.IO) { StyleLibraryClient.loadSeenStyleIds(context) }
+                newlyAddedStyleIds = if (seenIds.isEmpty()) {
+                    emptySet()
+                } else {
+                    remoteIds - seenIds
                 }
+                withContext(Dispatchers.IO) { StyleLibraryClient.saveSeenStyleIds(context, remoteIds) }
+                if (newlyAddedStyleIds.isNotEmpty()) {
+                    statusMessage = "风格库新增 ${newlyAddedStyleIds.size} 个风格，已在首页高亮"
+                }
+
+                // 合并：保持本地顺序（旧在前），追加远端新风格；手动删除过的不复活
+                val localIds = local.map { it.id }.toSet()
+                val merged = local + remote.filter { it.id !in localIds && it.id !in removedIds }
+                stylePresets = merged
+                withContext(Dispatchers.IO) { StyleLibraryClient.saveToLocal(context, merged) }
             }
             isStyleLibraryLoading = false
+        }
+    }
+
+    /** 手动从风格库移除某个风格：本地缓存删除并记录 id，之后同步不会再加回 */
+    fun removeStylePreset(style: StylePreset) {
+        val context = getApplication<Application>()
+        viewModelScope.launch {
+            val remaining = stylePresets.filterNot { it.id == style.id }
+            stylePresets = remaining
+            styleIdsMissingOnRemote = styleIdsMissingOnRemote - style.id
+            newlyAddedStyleIds = newlyAddedStyleIds - style.id
+            withContext(Dispatchers.IO) {
+                StyleLibraryClient.addManuallyRemovedId(context, style.id)
+                StyleLibraryClient.saveToLocal(context, remaining)
+            }
+            statusMessage = "已从风格库移除「${style.name}」，刷新后不会自动恢复"
         }
     }
 
@@ -748,6 +801,20 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
             form = form.copy(characterTags = style.positivePrompt)
         }
         statusMessage = "已套用风格：${style.name}"
+    }
+
+    /** 切换首页生图模型（持久化；空串表示恢复跟随服务端默认） */
+    fun selectModel(model: String) {
+        selectedModel = model
+        settingsStore.selectedModel = model
+        val displayName = NAI_MODELS.firstOrNull { it.first == model }?.second
+            ?: serviceSettings?.defaultModel?.takeIf { it == model }
+            ?: model
+        statusMessage = if (model.isBlank()) {
+            "已恢复使用服务端默认模型"
+        } else {
+            "已切换模型：$displayName（单张 ${generationCostForModel(model)} 点起）"
+        }
     }
 
     fun updateImageTags(image: ImageRecord, rawTags: String) {
@@ -1843,6 +1910,30 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
             },
             sortOrder
         )
+        prefetchGalleryThumbnails(galleryImages)
+    }
+
+    /**
+     * 后台预解码前若干张缩略图到缓存:切到图库 tab 时网格直接命中缓存,
+     * 避免首次展示成批解码、主线程集中接收位图造成的切页卡顿
+     */
+    private fun prefetchGalleryThumbnails(images: List<ImageRecord>) {
+        if (images.isEmpty()) return
+        viewModelScope.launch {
+            images.take(GALLERY_THUMBNAIL_PREFETCH_COUNT).forEach { image ->
+                if (GalleryThumbnailCache.get(image.localUri) == null) {
+                    withContext(galleryImageDecodeDispatcher) {
+                        runCatching {
+                            decodeGalleryBitmap(
+                                uri = Uri.parse(image.localUri),
+                                resolver = getApplication<Application>().contentResolver,
+                                maxDimension = GALLERY_THUMBNAIL_MAX_DIMENSION
+                            )
+                        }.getOrNull()?.let { GalleryThumbnailCache.put(image.localUri, it) }
+                    }
+                }
+            }
+        }
     }
 
     private fun selectedGalleryImages(): List<ImageRecord> = allGalleryImages.filter {
