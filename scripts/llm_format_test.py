@@ -9,11 +9,14 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from urllib.parse import urlparse
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 BASE = "https://opencode.ai/zen/go/v1"
+# 出站目标白名单：API Key 只允许发送给该主机
+ALLOWED_HOST = "opencode.ai"
 # 密钥从环境变量读取，禁止写入仓库
 KEY = os.environ.get("LLM_TEST_API_KEY") or ""
 if not KEY:
@@ -23,8 +26,18 @@ BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
 
 
+def check_request_url(url: str) -> None:
+    """出站前校验：协议限定 http/https，host 限定白名单，禁止回环/私网地址"""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"仅允许 http/https 协议，收到: {url}")
+    if parsed.hostname != ALLOWED_HOST:
+        raise ValueError(f"API Key 只允许发送给 {ALLOWED_HOST}，收到: {url}")
+
+
 def call(method: str, path: str, body: dict | None = None):
     """发请求，返回 (http状态, 解析后的内容或原始错误文本)"""
+    check_request_url(BASE + path)
     req = urllib.request.Request(BASE + path, method=method)
     req.add_header("Authorization", f"Bearer {KEY}")
     req.add_header("Content-Type", "application/json")

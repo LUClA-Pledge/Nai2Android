@@ -9,6 +9,7 @@ import json
 import sys
 import urllib.error
 import urllib.request
+from urllib.parse import urlparse
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -17,10 +18,20 @@ BASE = "http://127.0.0.1:8765"
 _counter = 0
 
 
+def check_loopback_url(url: str) -> None:
+    """出站前校验：本测试脚本只允许访问本机回环地址上的 mock 服务器"""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"仅允许 http/https 协议，收到: {url}")
+    if parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise ValueError(f"测试脚本只允许访问本地回环地址，收到: {url}")
+
+
 def rpc(method: str, params: dict | None = None, session_id: str | None = None):
     """发一个 JSON-RPC 请求，返回 (session_id, content_type, 解析后的JSON或错误文本)"""
     global _counter
     _counter += 1
+    check_loopback_url(BASE)
     body = {"jsonrpc": "2.0", "id": _counter, "method": method}
     if params is not None:
         body["params"] = params
@@ -77,6 +88,7 @@ def main():
     print(f"  协商协议版本: {server_version}")
 
     # 2. notifications/initialized —— 通知无 id，服务器应返回 202 空体（此处仅确认不抛错）
+    check_loopback_url(BASE)
     req = urllib.request.Request(BASE, data=json.dumps(
         {"jsonrpc": "2.0", "method": "notifications/initialized"}).encode(), method="POST")
     req.add_header("Content-Type", "application/json")
