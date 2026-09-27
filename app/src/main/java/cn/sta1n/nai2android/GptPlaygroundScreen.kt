@@ -1,6 +1,8 @@
 package cn.sta1n.nai2android
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -13,16 +15,28 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fullscreen
@@ -33,7 +47,10 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -51,17 +68,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -70,6 +88,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.KeyboardOptions
@@ -82,6 +101,10 @@ import java.util.Locale
 
 @Composable
 fun GptPlaygroundScreen(gptViewModel: GptViewModel, modifier: Modifier = Modifier) {
+    var showHistoryLibrary by rememberSaveable { mutableStateOf(false) }
+    // 完整图库列数：进出弹窗时保持（与「图库」页同样是 2..6 列）
+    var libraryColumns by rememberSaveable { mutableIntStateOf(GPT_LIBRARY_DEFAULT_COLUMNS) }
+
     Box(modifier = modifier) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().imePadding(),
@@ -101,7 +124,18 @@ fun GptPlaygroundScreen(gptViewModel: GptViewModel, modifier: Modifier = Modifie
             if (gptViewModel.resultImages.isNotEmpty()) {
                 item { ResultSection(gptViewModel) }
             }
-            item { HistorySection(gptViewModel) }
+            item { HistorySection(gptViewModel, onOpenLibrary = { showHistoryLibrary = true }) }
+        }
+
+        if (showHistoryLibrary) {
+            GptHistoryLibrary(
+                vm = gptViewModel,
+                columns = libraryColumns,
+                onColumnsChange = { value ->
+                    libraryColumns = value.coerceIn(GPT_LIBRARY_MIN_COLUMNS, GPT_LIBRARY_MAX_COLUMNS)
+                },
+                onDismiss = { showHistoryLibrary = false }
+            )
         }
 
         // 详情弹窗
@@ -495,182 +529,283 @@ private fun ErrorDisplay(message: String) {
 
 @Composable
 private fun ResultSection(vm: GptViewModel) {
-    StudioCard {
-        Text("生成结果", fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            vm.resultImages.forEachIndexed { index, path ->
-                val file = File(path)
-                if (file.exists()) {
-                    val bitmap = remember(path) { BitmapFactory.decodeFile(path) }
-                    if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = null,
-                            modifier = Modifier
-                                .size(180.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { vm.openDetail(path, vm.history.firstOrNull()) },
-                            contentScale = ContentScale.Crop
-                        )
-                    }
-                }
-            }
-        }
+    // 当前结果对应的历史记录：用于对比「请求尺寸」与供应商实际返回的尺寸
+    val sourceRecord = remember(vm.history, vm.resultImages) {
+        vm.history.firstOrNull { record -> vm.resultImages.any { it in record.imagePaths } }
     }
-}
-
-@Composable
-private fun HistorySection(vm: GptViewModel) {
-    if (vm.history.isEmpty()) return
-    var gptColumns by rememberSaveable { mutableIntStateOf(1) }
+    // 生成完成即按文件头探测真实分辨率（供应商未必按请求的 size 返回）
+    val results = remember(vm.resultImages) {
+        vm.resultImages
+            .filter { File(it).exists() }
+            .map { path -> path to detectImageResolution(path) }
+    }
+    val requestedSize = sourceRecord?.size.orEmpty()
+    val sizeMismatch = results.any { (_, actual) ->
+        actual != null && !resolutionMatchesRequest(requestedSize, actual)
+    }
     StudioCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("历史记录 (${vm.history.size})", fontWeight = FontWeight.Bold)
-            }
-            // 列数调节
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    IconButton(
-                        onClick = { gptColumns = (gptColumns - 1).coerceAtLeast(1) },
-                        modifier = Modifier.size(24.dp),
-                        enabled = gptColumns > 1
-                    ) {
-                        Icon(Icons.Filled.Remove, contentDescription = "减少列数", modifier = Modifier.size(14.dp))
-                    }
-                    Text(
-                        if (gptColumns == 1) "列表" else "$gptColumns 列",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    IconButton(
-                        onClick = { gptColumns = (gptColumns + 1).coerceAtMost(5) },
-                        modifier = Modifier.size(24.dp),
-                        enabled = gptColumns < 5
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = "增加列数", modifier = Modifier.size(14.dp))
-                    }
-                }
+            Text("生成结果", fontWeight = FontWeight.Bold)
+            if (sizeMismatch) {
+                Text(
+                    "实际尺寸与请求不一致",
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
-        Spacer(Modifier.height(10.dp))
-        if (gptColumns <= 1) {
-            // 列表模式
-            vm.history.take(20).forEach { record ->
-                HistoryItem(record, vm)
-                Spacer(Modifier.height(8.dp))
-            }
-        } else {
-            // 网格模式
-            val compact = gptColumns >= 3
-            val tileHeight = if (gptColumns == 2) 160.dp else if (gptColumns == 3) 120.dp else if (gptColumns == 4) 95.dp else 80.dp
-            vm.history.chunked(gptColumns).forEach { rowItems ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    rowItems.forEach { record ->
-                        GptHistoryGridTile(
-                            record = record,
-                            vm = vm,
-                            compact = compact,
-                            tileHeight = tileHeight,
-                            modifier = Modifier.weight(1f)
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            results.forEach { (path, actual) ->
+                val bitmap = remember(path) { BitmapFactory.decodeFile(path) }
+                if (bitmap != null) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(180.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { vm.openDetail(path, sourceRecord) },
+                            contentScale = ContentScale.Crop
+                        )
+                        Text(
+                            actual?.let { "实际 ${it.text}" } ?: "分辨率读取失败",
+                            fontSize = 10.sp,
+                            color = if (actual != null && !resolutionMatchesRequest(requestedSize, actual)) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     }
-                    // 填充空位保持对齐
-                    repeat(gptColumns - rowItems.size) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
                 }
-                Spacer(Modifier.height(6.dp))
             }
         }
     }
 }
 
+private const val GPT_HISTORY_PREVIEW_COUNT = 10
+
 @Composable
-private fun GptHistoryGridTile(
-    record: GptTaskRecord,
-    vm: GptViewModel,
-    compact: Boolean,
-    tileHeight: androidx.compose.ui.unit.Dp,
-    modifier: Modifier = Modifier
-) {
-    val thumbPath = record.imagePaths.firstOrNull()
-    Column(modifier = modifier) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(tileHeight)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .clickable {
-                    if (thumbPath != null) vm.openDetail(thumbPath, record)
-                }
-        ) {
-            if (thumbPath != null && File(thumbPath).exists()) {
-                val bitmap = remember(thumbPath) {
-                    val opts = BitmapFactory.Options().apply { inSampleSize = if (compact) 6 else 4 }
-                    BitmapFactory.decodeFile(thumbPath, opts)
-                }
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                }
-            }
-            // 图片数量角标
-            if (record.imagePaths.size > 1) {
-                Surface(
-                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
-                ) {
-                    Text(
-                        "${record.imagePaths.size}",
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-        if (!compact) {
-            Spacer(Modifier.height(4.dp))
+private fun HistorySection(vm: GptViewModel, onOpenLibrary: () -> Unit) {
+    if (vm.history.isEmpty()) return
+    // 存储层已按 createdAt 倒序；预览只取最近 10 条，避免整份历史挤在创作页里
+    val recent = vm.history.take(GPT_HISTORY_PREVIEW_COUNT)
+    StudioCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("最近 ${recent.size} 张", fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
             Text(
-                record.prompt,
+                "共 ${vm.history.size}",
                 fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        Spacer(Modifier.height(10.dp))
+        recent.forEach { record ->
+            HistoryItem(record, vm)
+            Spacer(Modifier.height(8.dp))
+        }
+        if (vm.history.size > recent.size) {
+            OutlinedButton(onClick = onOpenLibrary, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Collections, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("查看完整图库（${vm.history.size}）")
+            }
+        }
+    }
+}
+
+/**
+ * GPT 历史的完整图库。记录按生成时间从新到旧（与 [GptHistoryStorage.loadHistory] 一致），
+ * 网格懒加载，缩略图走后台解码和内存缓存，避免一次解完上百张原图。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GptHistoryLibrary(
+    vm: GptViewModel,
+    columns: Int,
+    onColumnsChange: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val resolver = LocalContext.current.contentResolver
+    val records = remember(vm.history) { vm.history.sortedByDescending { it.createdAt } }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .windowInsetsPadding(WindowInsets.statusBars),
+            topBar = {
+                TopAppBar(
+                    title = { Text("完整图库（${records.size}）") },
+                    navigationIcon = {
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    actions = {
+                        GptLibraryColumnStepper(columns = columns, onColumnsChange = onColumnsChange)
+                    }
+                )
+            }
+        ) { padding ->
+            if (records.isEmpty()) {
+                Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                    Text("还没有历史图片", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (columns <= 2) 10.dp else 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (columns <= 2) 10.dp else 8.dp)
+                ) {
+                    items(records, key = { it.id }) { record ->
+                        GptLibraryTile(
+                            record = record,
+                            resolver = resolver,
+                            tileHeight = gptLibraryTileHeight(columns),
+                            onClick = { path -> vm.openDetail(path, record) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 完整图库列数范围：2 列看细节，6 列快速浏览 */
+private const val GPT_LIBRARY_MIN_COLUMNS = 2
+private const val GPT_LIBRARY_MAX_COLUMNS = 6
+private const val GPT_LIBRARY_DEFAULT_COLUMNS = 3
+
+/** 完整图库格子高度：列数越多格子越小，整屏可见数量保持稳定 */
+private fun gptLibraryTileHeight(columns: Int): Dp = when {
+    columns <= 2 -> 160.dp
+    columns == 3 -> 120.dp
+    columns == 4 -> 96.dp
+    columns == 5 -> 84.dp
+    else -> 72.dp
+}
+
+/** 完整图库列数调节：与图库页同一套交互（2..6 列） */
+@Composable
+private fun GptLibraryColumnStepper(columns: Int, onColumnsChange: (Int) -> Unit) {
+    Surface(
+        modifier = Modifier.padding(end = 8.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            IconButton(
+                onClick = { onColumnsChange(columns - 1) },
+                modifier = Modifier.size(28.dp),
+                enabled = columns > GPT_LIBRARY_MIN_COLUMNS
+            ) {
+                Icon(Icons.Filled.Remove, contentDescription = "减少列数", modifier = Modifier.size(16.dp))
+            }
+            Text(
+                "$columns 列",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            IconButton(
+                onClick = { onColumnsChange(columns + 1) },
+                modifier = Modifier.size(28.dp),
+                enabled = columns < GPT_LIBRARY_MAX_COLUMNS
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = "增加列数", modifier = Modifier.size(16.dp))
+            }
+        }
     }
 }
 
 @Composable
+private fun GptLibraryTile(
+    record: GptTaskRecord,
+    resolver: android.content.ContentResolver,
+    onClick: (String) -> Unit,
+    tileHeight: Dp
+) {
+    val thumbPath = record.imagePaths.firstOrNull()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(tileHeight)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(enabled = thumbPath != null) {
+                if (thumbPath != null) onClick(thumbPath)
+            }
+    ) {
+        if (thumbPath != null) {
+            val uri = remember(thumbPath) { Uri.fromFile(File(thumbPath)).toString() }
+            val bitmap by produceState<Bitmap?>(initialValue = GalleryThumbnailCache.get(uri), key1 = uri) {
+                value = GalleryThumbnailCache.get(uri) ?: withContext(galleryImageDecodeDispatcher) {
+                    runCatching {
+                        decodeGalleryBitmap(
+                            uri = Uri.parse(uri),
+                            resolver = resolver,
+                            maxDimension = GALLERY_THUMBNAIL_MAX_DIMENSION
+                        )
+                    }.getOrNull()
+                }.also { decoded ->
+                    if (decoded != null) GalleryThumbnailCache.put(uri, decoded)
+                }
+            }
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap!!.asImageBitmap(),
+                    contentDescription = record.prompt,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+            }
+        }
+        if (record.imagePaths.size > 1) {
+            Surface(
+                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+            ) {
+                Text(
+                    "${record.imagePaths.size}",
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+
 private fun HistoryItem(record: GptTaskRecord, vm: GptViewModel) {
     val timeFormat = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
     Row(
@@ -678,6 +813,10 @@ private fun HistoryItem(record: GptTaskRecord, vm: GptViewModel) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         val thumbPath = record.imagePaths.firstOrNull()
+        // 历史记录里的实际分辨率同样按文件头探测：不写入历史 JSON，保持文件格式完全兼容
+        val actualResolutions = remember(record.imagePaths) {
+            record.imagePaths.mapNotNull { path -> detectImageResolution(path) }.distinct()
+        }
         if (thumbPath != null && File(thumbPath).exists()) {
             val bitmap = remember(thumbPath) {
                 val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
@@ -701,7 +840,15 @@ private fun HistoryItem(record: GptTaskRecord, vm: GptViewModel) {
         ) {
             Text(record.prompt, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
-                "${timeFormat.format(Date(record.createdAt))} · ${record.size} · ${record.quality} · ${record.imagePaths.size}张",
+                buildString {
+                    append(timeFormat.format(Date(record.createdAt)))
+                    append(" · 请求 ").append(formatRequestedSize(record.size))
+                    if (actualResolutions.isNotEmpty()) {
+                        append(" · 实际 ").append(actualResolutions.joinToString(" / ") { it.text })
+                    }
+                    append(" · ").append(record.quality)
+                    append(" · ").append(record.imagePaths.size).append("张")
+                },
                 fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -717,6 +864,18 @@ private fun ImageDetailDialog(vm: GptViewModel) {
     val path = vm.detailImagePath ?: return
     val record = vm.detailRecord
     val bitmap = remember(path) { BitmapFactory.decodeFile(path) }
+    // 图片缩放 / 平移状态：与全屏查看器共用 ZoomableImage.kt 的同一套手势
+    val zoom = remember(path) { ZoomTransformState() }
+    // 卡片最高占屏幕 86%：内容（提示词可能很长）在内部滚动，操作按钮固定可见
+    val maxCardHeight = (LocalConfiguration.current.screenHeightDp * 0.86f).dp
+
+    // 删除确认弹窗开关（只删当前这一张）
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    fun openFullScreen() {
+        val images = record?.imagePaths ?: vm.resultImages
+        val idx = images.indexOf(path).coerceAtLeast(0)
+        vm.openFullScreen(images, idx)
+    }
 
     Dialog(
         onDismissRequest = { vm.closeDetail() },
@@ -726,199 +885,275 @@ private fun ImageDetailDialog(vm: GptViewModel) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
+                .heightIn(max = maxCardHeight)
                 .clip(RoundedCornerShape(16.dp))
                 .background(MaterialTheme.colorScheme.surface)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 图片
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = null,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(280.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            val images = record?.imagePaths ?: vm.resultImages
-                            val idx = images.indexOf(path).coerceAtLeast(0)
-                            vm.openFullScreen(images, idx)
-                        },
-                    contentScale = ContentScale.Fit
-                )
-            }
-
-            // 信息
-            if (record != null) {
-                Text("提示词", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                Text(record.prompt, fontSize = 12.sp)
-                Text(
-                    "尺寸: ${record.size}  质量: ${record.quality}  格式: ${record.format}",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            // 操作按钮 - 第一行
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
+            // 可滚动区域：图片 + 信息。提示词很长时上下滑动即可看全
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                GptDetailScrollContent(
+                    bitmap = bitmap,
+                    zoom = zoom,
+                    record = record,
+                    path = path,
+                    onOpenFullScreen = { openFullScreen() },
+                    onNavigate = { target -> vm.openDetail(target, record) }
+                )
+            }
+
+            GptDetailActions(
+                vm = vm,
+                path = path,
+                record = record,
+                onOpenFullScreen = { openFullScreen() },
+                onDelete = { showDeleteConfirm = true }
+            )
+        }
+    }
+
+    // 删除确认：只影响当前这一张；记录里的最后一张被删时整条记录一起移除
+    if (showDeleteConfirm && record != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("删除这张图片？") },
+            text = {
+                Text(
+                    if (record.imagePaths.size > 1) {
+                        "只会从这条记录里删除这一张，记录中其余 ${record.imagePaths.size - 1} 张不受影响。已导出到系统相册的副本不会被删除。"
+                    } else {
+                        "这是该记录的最后一张图片，删除后整条记录会一并移除。已导出到系统相册的副本不会被删除。"
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        vm.deleteImageFromRecord(record, path)
+                    }
+                ) { Text("确认删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
+            }
+        )
+    }
+}
+
+/** GPT 详情弹窗的可滚动内容：图片（可缩放）+ 提示词 + 尺寸信息 */
+@Composable
+private fun GptDetailScrollContent(
+    bitmap: android.graphics.Bitmap?,
+    zoom: ZoomTransformState,
+    record: GptTaskRecord?,
+    path: String,
+    onOpenFullScreen: () -> Unit,
+    onNavigate: (String) -> Unit
+) {
+    // 图片：单击进全屏，双击放大，双指可继续缩放；放大后单指拖动看细节
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(280.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .zoomable(state = zoom, onTap = onOpenFullScreen)
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoom.scale
+                        scaleY = zoom.scale
+                        translationX = zoom.offsetX
+                        translationY = zoom.offsetY
+                    }
+            )
+        }
+    }
+    Text(
+        "单击进全屏 · 双击放大 · 双指缩放",
+        fontSize = 10.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+
+    // 同一条记录的多张图片：直接在这里左右切换，不必先进全屏
+    val recordImages = record?.imagePaths.orEmpty()
+    val recordIndex = recordImages.indexOf(path)
+    if (recordImages.size > 1 && recordIndex >= 0) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = { onNavigate(recordImages[recordIndex - 1]) },
+                enabled = recordIndex > 0,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "上一张",
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                "第 ${recordIndex + 1} / ${recordImages.size} 张",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+            IconButton(
+                onClick = { onNavigate(recordImages[recordIndex + 1]) },
+                enabled = recordIndex < recordImages.size - 1,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = "下一张",
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+
+    // 信息
+    if (record != null) {
+        Text("提示词", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+        Text(record.prompt, fontSize = 12.sp)
+        Text(
+            "尺寸: ${record.size}  质量: ${record.quality}  格式: ${record.format}",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    // 实际分辨率：按图片文件头探测，历史记录里的图片同样适用
+    val actualResolution = remember(path) { detectImageResolution(path) }
+    if (actualResolution != null) {
+        val requestedSize = record?.takeIf { path in it.imagePaths }?.size
+        val sizeMatched = requestedSize == null ||
+            resolutionMatchesRequest(requestedSize, actualResolution)
+        Text(
+            if (sizeMatched) {
+                "实际分辨率: ${actualResolution.text}"
+            } else {
+                "实际分辨率: ${actualResolution.text}（请求 ${formatRequestedSize(requestedSize)}）"
+            },
+            fontSize = 11.sp,
+            color = if (sizeMatched) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                MaterialTheme.colorScheme.error
+            }
+        )
+    }
+}
+
+/** GPT 详情弹窗底部操作区：固定在卡片底部，不随提示词一起滚动 */
+@Composable
+private fun GptDetailActions(
+    vm: GptViewModel,
+    path: String,
+    record: GptTaskRecord?,
+    onOpenFullScreen: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            OutlinedButton(onClick = onOpenFullScreen, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("全屏", fontSize = 12.sp)
+            }
+            OutlinedButton(onClick = { vm.saveImageToDevice(path) }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("保存", fontSize = 12.sp)
+            }
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            OutlinedButton(onClick = { vm.useAsInputImage(path) }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("用作参考图", fontSize = 12.sp)
+            }
+            if (record != null) {
                 OutlinedButton(
                     onClick = {
-                        val images = record?.imagePaths ?: vm.resultImages
-                        val idx = images.indexOf(path).coerceAtLeast(0)
-                        vm.openFullScreen(images, idx)
+                        vm.reusePrompt(record)
+                        vm.closeDetail()
                     },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("全屏", fontSize = 12.sp)
-                }
-                OutlinedButton(
-                    onClick = { vm.saveImageToDevice(path) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("保存", fontSize = 12.sp)
+                    Text("复用配置", fontSize = 12.sp)
                 }
             }
-            // 操作按钮 - 第二行
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                OutlinedButton(
-                    onClick = { vm.useAsInputImage(path) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (record != null) {
+                TextButton(onClick = onDelete) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.error
+                    )
                     Spacer(Modifier.width(4.dp))
-                    Text("用作参考图", fontSize = 12.sp)
-                }
-                if (record != null) {
-                    OutlinedButton(
-                        onClick = {
-                            vm.reusePrompt(record)
-                            vm.closeDetail()
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("复用配置", fontSize = 12.sp)
-                    }
+                    Text("删除这张", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                 }
             }
-            TextButton(
-                onClick = { vm.closeDetail() },
-                modifier = Modifier.align(Alignment.End)
-            ) { Text("关闭") }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { vm.closeDetail() }) { Text("关闭") }
         }
     }
 }
 
 @Composable
 private fun GptFullScreenViewer(vm: GptViewModel) {
-    var scale by remember { mutableStateOf(1f) }
-    var offsetX by remember { mutableStateOf(0f) }
-    var offsetY by remember { mutableStateOf(0f) }
-
-    fun resetTransform() { scale = 1f; offsetX = 0f; offsetY = 0f }
-
-    Dialog(
-        onDismissRequest = { vm.closeFullScreen() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                    indication = null
-                ) { vm.closeFullScreen() }
-        ) {
-            val path = vm.fullScreenImages.getOrNull(vm.fullScreenIndex)
-            if (path != null) {
-                val bitmap = remember(path) { BitmapFactory.decodeFile(path) }
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                                translationX = offsetX
-                                translationY = offsetY
-                            }
-                            .pointerInput(path) {
-                                detectTransformGestures { _, pan, zoom, _ ->
-                                    scale = (scale * zoom).coerceIn(1f, 5f)
-                                    if (scale > 1f) {
-                                        offsetX += pan.x
-                                        offsetY += pan.y
-                                    } else {
-                                        offsetX = 0f
-                                        offsetY = 0f
-                                    }
-                                }
-                            },
-                        contentScale = ContentScale.Fit
-                    )
-                }
-            }
-
-            // 顶部栏
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "${vm.fullScreenIndex + 1} / ${vm.fullScreenImages.size}",
-                    color = androidx.compose.ui.graphics.Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                IconButton(onClick = { vm.closeFullScreen() }) {
-                    Icon(Icons.Filled.Close, contentDescription = "关闭", tint = androidx.compose.ui.graphics.Color.White)
-                }
-            }
-
-            // 左右箭头
-            if (vm.fullScreenIndex > 0) {
-                IconButton(
-                    onClick = {
-                        vm.fullScreenIndex--
-                        vm.fullScreenImagePath = vm.fullScreenImages[vm.fullScreenIndex]
-                        resetTransform()
-                    },
-                    modifier = Modifier.align(Alignment.CenterStart).padding(8.dp)
-                ) {
-                    Icon(Icons.Filled.Close, contentDescription = "上一张", tint = androidx.compose.ui.graphics.Color.White,
-                        modifier = Modifier.size(32.dp).graphicsLayer { rotationZ = 180f })
-                }
-            }
-            if (vm.fullScreenIndex < vm.fullScreenImages.size - 1) {
-                IconButton(
-                    onClick = {
-                        vm.fullScreenIndex++
-                        vm.fullScreenImagePath = vm.fullScreenImages[vm.fullScreenIndex]
-                        resetTransform()
-                    },
-                    modifier = Modifier.align(Alignment.CenterEnd).padding(8.dp)
-                ) {
-                    Icon(Icons.Filled.Close, contentDescription = "下一张", tint = androidx.compose.ui.graphics.Color.White,
-                        modifier = Modifier.size(32.dp).graphicsLayer { rotationZ = 180f })
-                }
-            }
+    // 与图库共用同一套全屏查看器：左右滑翻页、双指捏合、放大后跟手拖动、双击放大 / 还原
+    FullScreenPathViewer(
+        paths = vm.fullScreenImages,
+        initialIndex = vm.fullScreenIndex,
+        resolver = LocalContext.current.contentResolver,
+        onDismiss = { vm.closeFullScreen() },
+        onIndexChange = { index ->
+            vm.fullScreenIndex = index
+            vm.fullScreenImagePath = vm.fullScreenImages.getOrNull(index)
+        },
+        onSave = { index ->
+            vm.fullScreenImages.getOrNull(index)?.let { target -> vm.saveImageToDevice(target) }
+        },
+        indexSubtitle = { index ->
+            vm.fullScreenImages.getOrNull(index)
+                ?.let { detectImageResolution(it) }
+                ?.let { "实际 ${it.text}" }
         }
-    }
+    )
 }

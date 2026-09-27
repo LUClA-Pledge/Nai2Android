@@ -2,6 +2,10 @@ package cn.sta1n.nai2android
 
 import android.app.Application
 import android.content.Context
+import android.content.ContentValues
+import android.os.Environment
+import android.provider.MediaStore
+import android.widget.Toast
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -333,9 +337,11 @@ class GptViewModel(application: Application) : AndroidViewModel(application) {
                     inputImageBytesList = inputImageBytes
                 )
 
+                // 先把历史索引读回来再发布结果图：保证结果区一定能匹配到刚写入的记录
+                // （请求尺寸对比、点击缩略图打开详情都依赖这条记录）
+                history = historyStorage.loadHistory()
                 resultImages = record.imagePaths
                 generationState = GptGenerationState.SUCCESS
-                history = historyStorage.loadHistory()
             } catch (e: Exception) {
                 errorMessage = e.message ?: "生成失败"
                 generationState = GptGenerationState.ERROR
@@ -358,6 +364,41 @@ class GptViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             historyStorage.deleteRecord(record)
             history = historyStorage.loadHistory()
+        }
+    }
+
+    /** 删除记录里的单张图片：删到 0 张时整条记录被移除；详情页自动切到剩余图片或关闭。 */
+    fun deleteImageFromRecord(record: GptTaskRecord, imagePath: String) {
+        viewModelScope.launch {
+            val updated = historyStorage.deleteImage(record.id, imagePath)
+            history = historyStorage.loadHistory()
+            // 结果区同步移除这张：全删完时「生成结果」卡片整体消失，不留空壳
+            resultImages = resultImages - imagePath
+            // 全屏查看器的图片列表可能正包含这张图
+            if (imagePath in fullScreenImages) {
+                fullScreenImages = fullScreenImages - imagePath
+                if (fullScreenImagePath == imagePath) {
+                    if (fullScreenImages.isEmpty()) {
+                        closeFullScreen()
+                    } else {
+                        val next = fullScreenIndex.coerceIn(0, fullScreenImages.size - 1)
+                        fullScreenIndex = next
+                        fullScreenImagePath = fullScreenImages[next]
+                    }
+                }
+            }
+            if (detailRecord?.id != record.id) return@launch
+            val remaining = updated?.imagePaths.orEmpty()
+            if (remaining.isEmpty()) {
+                closeDetail()
+                return@launch
+            }
+            detailRecord = updated
+            if (detailImagePath == imagePath) {
+                // 停在原位，越界则退到最后一张
+                val next = record.imagePaths.indexOf(imagePath).coerceIn(0, remaining.size - 1)
+                detailImagePath = remaining[next]
+            }
         }
     }
 
@@ -420,19 +461,50 @@ class GptViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveImageToDevice(imagePath: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val file = java.io.File(imagePath)
-                if (!file.exists()) return@launch
-                val context = getApplication<Application>()
-                val contentValues = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "gpt_${System.currentTimeMillis()}.png")
-                    put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
-                    put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/GPT-Image")
+        viewModelScope.launch {
+            val message = withContext(Dispatchers.IO) {
+                try {
+                    exportImageToSystemGallery(imagePath)
+                    "已保存到系统相册（Pictures/GPT-Image）"
+                } catch (error: Exception) {
+                    "保存失败：${error.message.orEmpty().ifBlank { "未知错误" }}"
                 }
-                val uri = context.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
-                uri?.let { context.contentResolver.openOutputStream(it)?.use { out -> file.inputStream().copyTo(out) } }
-            } catch (_: Exception) {}
+            }
+            Toast.makeText(getApplication<Application>(), message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /**
+     * 导出到系统相册：与 NaiViewModel 的导出实现保持一致。
+     * IS_PENDING 占位 → 写入 → 取消占位，失败回滚删除占位记录，避免留下零字节/类型不符的文件。
+     * 扩展名与 MIME 按文件头判定：历史文件一律以 .png 命名，内容可能是 jpeg/webp。
+     */
+    private fun exportImageToSystemGallery(imagePath: String) {
+        val source = java.io.File(imagePath)
+        if (!source.exists()) throw IllegalStateException("图片文件不存在")
+        val format = detectImageFormat(imagePath)
+        val resolver = getApplication<Application>().contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "gpt_${System.currentTimeMillis()}.${format.extension}")
+            put(MediaStore.Images.Media.MIME_TYPE, format.mimeType)
+            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/GPT-Image")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: throw IllegalStateException("无法创建系统相册文件")
+        try {
+            resolver.openOutputStream(uri)?.use { output ->
+                source.inputStream().use { input -> input.copyTo(output) }
+            } ?: throw IllegalStateException("无法写入系统相册文件")
+            resolver.update(
+                uri,
+                ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) },
+                null,
+                null
+            )
+        } catch (error: Throwable) {
+            resolver.delete(uri, null, null)
+            throw error
         }
     }
 

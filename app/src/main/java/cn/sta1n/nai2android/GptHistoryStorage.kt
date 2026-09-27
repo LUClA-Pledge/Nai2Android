@@ -88,6 +88,26 @@ class GptHistoryStorage(context: Context) {
         rewriteIndex(all)
     }
 
+    /**
+     * 删除某条记录里的单张生成图：从 imagePaths 移除该 path、删除文件、重写索引。
+     * 删到 0 张时连参考图一起移除整条记录；返回更新后的记录（整条被移除时返回 null）。
+     */
+    suspend fun deleteImage(recordId: String, path: String): GptTaskRecord? = withContext(Dispatchers.IO) {
+        val all = loadHistorySync()
+        val target = all.firstOrNull { it.id == recordId } ?: return@withContext null
+        val remaining = target.imagePaths.filter { it != path }
+        if (remaining.size == target.imagePaths.size) return@withContext target
+        File(path).delete()
+        if (remaining.isEmpty()) {
+            target.inputImagePaths.forEach { inputPath -> File(inputPath).delete() }
+            rewriteIndex(all.filter { it.id != recordId })
+            return@withContext null
+        }
+        val updated = target.copy(imagePaths = remaining)
+        rewriteIndex(all.map { if (it.id == recordId) updated else it })
+        updated
+    }
+
     private fun appendToIndex(record: GptTaskRecord) {
         val arr = if (indexFile.exists()) {
             try { JSONArray(indexFile.readText()) } catch (_: Exception) { JSONArray() }
