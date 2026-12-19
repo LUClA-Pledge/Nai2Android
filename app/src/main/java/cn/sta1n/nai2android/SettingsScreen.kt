@@ -2,7 +2,11 @@ package cn.sta1n.nai2android
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,15 +17,18 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Upload
@@ -31,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -61,10 +69,119 @@ fun SettingsScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         ScreenHeader(
-            kicker = "SETTINGS / CONNECTION",
-            title = "连接设置",
-            subtitle = "密钥只保存在本机，服务地址可以随时切换。"
+            kicker = "SETTINGS / STUDIO",
+            title = "设置",
+            subtitle = "外观主题、连接配置与数据管理。"
         )
+
+        StudioCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    modifier = Modifier.size(40.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Filled.Palette,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("外观与主题", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Editorial Studio 轻盈画室风配色",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+            val modeOptions = listOf(
+                THEME_MODE_SYSTEM to "跟随系统",
+                THEME_MODE_LIGHT to "浅色",
+                THEME_MODE_DARK to "深色"
+            )
+            SegmentTabs(
+                options = modeOptions.map { it.second },
+                selectedIndex = modeOptions.indexOfFirst { it.first == viewModel.themeMode }.coerceAtLeast(0),
+                onSelect = { idx -> viewModel.updateThemeMode(modeOptions[idx].first) }
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("OLED 纯黑背景", fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        "深色模式下使用纯黑底色",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = viewModel.oledPureBlack,
+                    onCheckedChange = viewModel::updateOledPureBlack
+                )
+            }
+            Text(
+                "主题配色",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                THEME_COLOR_PRESETS.forEach { preset ->
+                    val selected = viewModel.colorPreset == preset.id
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .clickable { viewModel.updateColorPreset(preset.id) }
+                            .padding(vertical = 2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .background(preset.seedColor, CircleShape)
+                                .border(
+                                    width = if (selected) 2.5.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selected) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = androidx.compose.ui.graphics.Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            preset.label,
+                            fontSize = 10.5.sp,
+                            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+        }
 
         StudioCard {
             Row(
@@ -255,7 +372,7 @@ fun SettingsScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text("数据管理", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "全量导出/导入图库、预设、GPT历史（ZIP格式）",
+                        "全量导出/导入图库与预设（ZIP格式，兼容旧版GPT备份）",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
@@ -306,7 +423,7 @@ fun SettingsScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
                 )
             }
             Text(
-                "导入会覆盖当前所有数据（图库、预设、GPT历史）。建议先导出当前数据作为备份。",
+                "导入会覆盖当前所有数据（图库、预设）。若备份内含旧版 GPT 历史，导入后会自动合并至总图库并打上「GPT生成」tag。建议先导出当前数据作为备份。",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp
             )

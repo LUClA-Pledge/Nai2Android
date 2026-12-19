@@ -289,6 +289,9 @@ const val MAX_CONCURRENT_GENERATIONS = 4
 /** 创作页预览区最多保留的生成结果张数：新图在前、编号小，超过后从最旧的开始覆盖 */
 const val MAX_GENERATION_PREVIEWS = 12
 
+/** 原有 GPT 生图历史合并到总图库时统一使用的归档 tag */
+const val GPT_ARCHIVE_TAG = "GPT生成"
+
 /** 记录本次运行期间发送给 NAI 的所有请求体（内存存储，进程结束后自动清除） */
 data class RequestLogEntry(
     val timestamp: Long,

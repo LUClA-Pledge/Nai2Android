@@ -1,6 +1,7 @@
 package cn.sta1n.nai2android
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -9,19 +10,18 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,25 +33,28 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import kotlin.math.abs
+import kotlin.math.sign
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** 一条应用内通知:visible=false 后播放退场动画,动画结束才从列表移除 */
+/** 一条应用内通知：visible = false 后播放退场动画，动画结束才从列表移除。 */
 class InAppNotification(val id: Long, val message: String) {
     var visible by mutableStateOf(true)
 }
 
 /**
- * 顶部通知状态:新通知插到最前(顶部),旧通知向后堆叠;超过上限时最旧的先退场。
- * 每条通知自动驻留 [autoDismissMillis] 后淡出,也可通过右上角 × 手动关闭。
+ * 顶部通知状态：书页式堆叠——新通知插到最前，旧通知向后堆叠，支持左右滑动或点击 × 关闭。
  */
 class NotificationHostState(
     private val scope: CoroutineScope,
@@ -64,9 +67,7 @@ class NotificationHostState(
 
     fun show(message: String) {
         val item = InAppNotification(nextId++, message)
-        _notifications.add(0, item) // 新的在最前
-        // 超出上限:最旧的先退场。dismiss 只是标记 visible=false,真正移除要等退场动画,
-        // 所以已在退场中的条目直接移除,否则 while 条件永远不满足会卡死主线程
+        _notifications.add(0, item)
         while (_notifications.size > maxNotifications) {
             val oldest = _notifications.last()
             if (oldest.visible) {
@@ -91,6 +92,10 @@ class NotificationHostState(
         }
     }
 
+    fun removeImmediately(id: Long) {
+        _notifications.removeAll { it.id == id }
+    }
+
     private companion object {
         const val EXIT_ANIMATION_MILLIS = 260L
     }
@@ -102,13 +107,11 @@ fun rememberNotificationHostState(): NotificationHostState {
     return remember { NotificationHostState(scope) }
 }
 
-/** 单张卡片统一高度与堆叠露出高度:保证书页堆叠时每张卡片的边缘整齐对齐 */
-private val CARD_HEIGHT = 72.dp
-private val PEEK_HEIGHT = 16.dp
+private val CARD_HEIGHT = 66.dp
+private val PEEK_HEIGHT = 14.dp
 
 /**
- * 屏幕顶部通知层:书页式堆叠——新通知压在最前(最上、完全可见),
- * 旧通知被往后挤:向下露出、轻微缩小、变淡,形成一叠书页的景深。
+ * 屏幕顶部通知层：毛玻璃书页式堆叠（对齐 GptImagePlayground）。
  */
 @Composable
 fun NotificationHost(
@@ -118,6 +121,10 @@ fun NotificationHost(
     val notifications = state.notifications
     val stackHeight: Dp = CARD_HEIGHT + PEEK_HEIGHT * (notifications.size - 1).coerceAtLeast(0)
     val animatedStackHeight by animateDpAsState(stackHeight, tween(240), label = "notificationStackHeight")
+    val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 88.dp.toPx() }
+    val swipeOutDistancePx = with(density) { 420.dp.toPx() }
+    val scope = rememberCoroutineScope()
 
     Box(
         modifier = modifier
@@ -125,38 +132,59 @@ fun NotificationHost(
             .height(animatedStackHeight)
     ) {
         notifications.forEachIndexed { index, item ->
-            // 按 id 固定组合槽位:新通知独立进场,旧通知的位移/缩放动画在索引变化时延续
             key(item.id) {
-                // 深度 = 离最前(索引 0)的层数,决定下移距离、缩小比例与透明度
-                // 用有界 tween 而非弹簧:通知连续到来时多个动画叠加,弹簧带回弹且时长远超 tween,
-                // 会持续占用帧预算造成卡顿
                 val depth by animateFloatAsState(
                     targetValue = index.toFloat(),
                     animationSpec = tween(260, easing = FastOutSlowInEasing),
                     label = "notificationDepth"
                 )
+                val offsetX = remember { Animatable(0f) }
+
                 AnimatedVisibility(
                     visible = item.visible,
                     enter = slideInVertically(
                         initialOffsetY = { -it },
-                        animationSpec = tween(300, easing = FastOutSlowInEasing)
-                    ) + fadeIn(tween(220)),
-                    exit = fadeOut(tween(220)) + scaleOut(targetScale = 0.8f, animationSpec = tween(220)),
+                        animationSpec = tween(280, easing = FastOutSlowInEasing)
+                    ) + fadeIn(tween(200)),
+                    exit = fadeOut(tween(200)) + scaleOut(targetScale = 0.88f, animationSpec = tween(200)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        // 越靠前的卡片 zIndex 越高,保证新通知压在最上面
                         .zIndex((notifications.size - index).toFloat())
                 ) {
                     NotificationCard(
                         message = item.message,
                         onDismiss = { state.dismiss(item.id) },
-                        modifier = Modifier.graphicsLayer {
-                            translationY = depth * PEEK_HEIGHT.toPx()
-                            val depthScale = 1f - depth * 0.035f
-                            scaleX = depthScale
-                            scaleY = depthScale
-                            alpha = 1f - depth * 0.13f
-                        }
+                        modifier = Modifier
+                            .graphicsLayer {
+                                translationX = offsetX.value
+                                translationY = depth * PEEK_HEIGHT.toPx()
+                                val depthScale = 1f - depth * 0.035f
+                                scaleX = depthScale
+                                scaleY = depthScale
+                                val swipeFade = (1f - (abs(offsetX.value) / swipeOutDistancePx) * 0.8f).coerceIn(0f, 1f)
+                                alpha = (1f - depth * 0.13f) * swipeFade
+                            }
+                            .pointerInput(item.id) {
+                                detectHorizontalDragGestures(
+                                    onDragEnd = {
+                                        if (abs(offsetX.value) > dismissThresholdPx) {
+                                            val target = offsetX.value.sign * swipeOutDistancePx
+                                            scope.launch {
+                                                offsetX.animateTo(target, tween(180))
+                                                state.removeImmediately(item.id)
+                                            }
+                                        } else {
+                                            scope.launch { offsetX.animateTo(0f, tween(200)) }
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        scope.launch { offsetX.animateTo(0f, tween(200)) }
+                                    },
+                                    onHorizontalDrag = { _, dragAmount ->
+                                        scope.launch { offsetX.snapTo(offsetX.value + dragAmount) }
+                                    }
+                                )
+                            }
                     )
                 }
             }
@@ -170,53 +198,38 @@ private fun NotificationCard(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    val shape = RoundedCornerShape(18.dp)
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(CARD_HEIGHT),
-        shape = RoundedCornerShape(20.dp),
-        color = Color.Transparent,
-        shadowElevation = 8.dp,
-        border = BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-        )
+            .height(CARD_HEIGHT)
+            .hazeGlassSurface(shape = shape, elevation = 10.dp)
     ) {
-        Box(
+        Text(
+            text = message,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier
+                .align(Alignment.CenterStart)
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.surface,
-                            MaterialTheme.colorScheme.surfaceVariant
-                        )
-                    ),
-                    RoundedCornerShape(20.dp)
-                )
+                .padding(start = 16.dp, end = 44.dp)
+        )
+        IconButton(
+            onClick = onDismiss,
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 4.dp)
+                .size(34.dp)
         ) {
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, top = 14.dp, end = 44.dp, bottom = 12.dp)
+            Icon(
+                Icons.Filled.Close,
+                contentDescription = "关闭通知",
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 4.dp, end = 4.dp)
-            ) {
-                Icon(
-                    Icons.Filled.Close,
-                    contentDescription = "关闭通知",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
         }
     }
 }

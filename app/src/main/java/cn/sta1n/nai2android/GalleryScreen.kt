@@ -118,252 +118,226 @@ fun GalleryScreen(viewModel: NaiViewModel, modifier: Modifier = Modifier) {
     val resolver = LocalContext.current.contentResolver
     val images = viewModel.galleryImages
 
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(columnCount),
-        modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(if (columnCount <= 2) 14.dp else 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(if (columnCount <= 2) 12.dp else 6.dp)
-    ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                ScreenHeader(
-                    modifier = Modifier.weight(1f),
-                    kicker = "LIBRARY / LOCAL FIRST",
-                    title = "应用图库",
-                    subtitle = "生成结果先在这里整理，再决定哪些导出到系统相册。"
-                )
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            viewModel.galleryImages.size.toString(),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "张图片",
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            fontSize = 11.sp
-                        )
-                    }
-                }
-            }
+    val sortedTags = remember(viewModel.availableArchiveTags) {
+        val others = viewModel.availableArchiveTags.filterNot {
+            it.equals(GPT_ARCHIVE_TAG, ignoreCase = true)
         }
+        listOf(GPT_ARCHIVE_TAG) + others
+    }
 
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LazyRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item {
-                        FilterChip(
-                            selected = viewModel.sortOrder == SortOrder.NEWEST_FIRST,
-                            onClick = { viewModel.updateSortOrder(SortOrder.NEWEST_FIRST) },
-                            label = { Text("最新在前") }
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = viewModel.sortOrder == SortOrder.OLDEST_FIRST,
-                            onClick = { viewModel.updateSortOrder(SortOrder.OLDEST_FIRST) },
-                            label = { Text("最早在前") }
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = viewModel.favoriteOnly,
-                            onClick = { viewModel.updateFavoriteOnly(!viewModel.favoriteOnly) },
-                            leadingIcon = {
-                                Icon(
-                                    if (viewModel.favoriteOnly) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                    contentDescription = null
-                                )
-                            },
-                            label = { Text("只看收藏") }
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = viewModel.gallerySelectionMode,
-                            onClick = {
-                                if (viewModel.gallerySelectionMode) {
-                                    viewModel.exitGallerySelectionMode()
-                                } else {
-                                    viewModel.enterGallerySelectionMode()
-                                }
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Filled.SelectAll, contentDescription = null)
-                            },
-                            label = { Text("选择图片") }
-                        )
-                    }
-                }
-                // 列数调节
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columnCount),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 8.dp,
+                bottom = if (viewModel.gallerySelectionMode) 96.dp else 18.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (columnCount <= 2) 12.dp else 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (columnCount <= 2) 12.dp else 8.dp)
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            onClick = { columnCount = (columnCount - 1).coerceAtLeast(2) },
-                            modifier = Modifier.size(28.dp),
-                            enabled = columnCount > 2
-                        ) {
-                            Icon(Icons.Filled.Remove, contentDescription = "减少列数", modifier = Modifier.size(16.dp))
-                        }
-                        Text(
-                            "$columnCount 列",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        SearchField(
+                            value = viewModel.idQuery,
+                            onValueChange = viewModel::updateIdQuery,
+                            placeholder = "搜索提示词、tag 或 ID",
+                            modifier = Modifier.weight(1f)
                         )
-                        IconButton(
-                            onClick = { columnCount = (columnCount + 1).coerceAtMost(10) },
-                            modifier = Modifier.size(28.dp),
-                            enabled = columnCount < 10
+                        SquareIconButton(
+                            icon = if (viewModel.favoriteOnly) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = "只看收藏",
+                            active = viewModel.favoriteOnly,
+                            onClick = { viewModel.updateFavoriteOnly(!viewModel.favoriteOnly) }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LazyRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(Icons.Filled.Add, contentDescription = "增加列数", modifier = Modifier.size(16.dp))
+                            item {
+                                SmallChip(
+                                    label = "全部",
+                                    selected = viewModel.selectedArchiveTag == null,
+                                    onClick = { viewModel.setArchiveTagFilter(null) }
+                                )
+                            }
+                            items(sortedTags) { tag ->
+                                SmallChip(
+                                    label = tag,
+                                    selected = viewModel.selectedArchiveTag.equals(tag, ignoreCase = true),
+                                    onClick = {
+                                        if (viewModel.selectedArchiveTag.equals(tag, ignoreCase = true)) {
+                                            viewModel.setArchiveTagFilter(null)
+                                        } else {
+                                            viewModel.setArchiveTagFilter(tag)
+                                        }
+                                    }
+                                )
+                            }
                         }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SmallChip(
+                            label = if (viewModel.sortOrder == SortOrder.NEWEST_FIRST) "最新" else "最早",
+                            selected = false,
+                            onClick = {
+                                viewModel.updateSortOrder(
+                                    if (viewModel.sortOrder == SortOrder.NEWEST_FIRST) SortOrder.OLDEST_FIRST
+                                    else SortOrder.NEWEST_FIRST
+                                )
+                            }
+                        )
+                        SmallChip(
+                            label = if (viewModel.gallerySelectionMode) "完成" else "多选",
+                            selected = viewModel.gallerySelectionMode,
+                            leading = Icons.Filled.SelectAll,
+                            onClick = {
+                                if (viewModel.gallerySelectionMode) viewModel.exitGallerySelectionMode()
+                                else viewModel.enterGallerySelectionMode()
+                            }
+                        )
+                        Text(
+                            "${images.size} 张",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        ColumnStepper(
+                            columns = columnCount,
+                            min = 2,
+                            max = 6,
+                            onColumnsChange = { columnCount = it.coerceIn(2, 6) }
+                        )
                     }
                 }
             }
-        }
 
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            OutlinedTextField(
-                value = viewModel.idQuery,
-                onValueChange = viewModel::updateIdQuery,
-                label = { Text("按图片 ID 定位") },
-                placeholder = { Text("输入图片 ID 片段，可与归档 tag 筛选叠加") },
-                singleLine = true,
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = if (viewModel.idQuery.isNotBlank()) {
-                    {
-                        IconButton(onClick = { viewModel.updateIdQuery("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = "清除")
-                        }
+            if (viewModel.galleryImages.isEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(340.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        EmptyPlaceholder(
+                            icon = Icons.Filled.Collections,
+                            title = if (viewModel.selectedArchiveTag == GPT_ARCHIVE_TAG) "还没有 GPT 生成图片" else "没有符合条件的图片",
+                            hint = if (viewModel.selectedArchiveTag == GPT_ARCHIVE_TAG)
+                                "旧版 GPT 历史会在启动或导入旧备份时自动合并到这里"
+                            else
+                                "试试调整筛选条件，或在「创作」页生成并归档图片"
+                        )
                     }
-                } else {
-                    null
-                },
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth()
-            )
+                }
+            } else {
+                gridItems(images, key = { it.id }) { image ->
+                    val index = images.indexOf(image)
+                    GalleryTile(
+                        image = image,
+                        resolver = resolver,
+                        selectionMode = viewModel.gallerySelectionMode,
+                        selected = image.id in viewModel.gallerySelection.ids,
+                        compact = columnCount >= 3,
+                        hideText = columnCount >= 4,
+                        tileHeight = when {
+                            columnCount <= 2 -> 210.dp
+                            columnCount == 3 -> 150.dp
+                            columnCount == 4 -> 114.dp
+                            else -> 88.dp
+                        },
+                        onClick = { selectedIndex = index },
+                        onToggleSelection = { viewModel.toggleGallerySelection(image) },
+                        onLongPress = {
+                            if (!viewModel.gallerySelectionMode) viewModel.enterGallerySelectionMode()
+                            if (image.id !in viewModel.gallerySelection.ids) viewModel.toggleGallerySelection(image)
+                        },
+                        onToggleFavorite = { viewModel.toggleFavorite(image) }
+                    )
+                }
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(8.dp)) }
         }
 
         if (viewModel.gallerySelectionMode) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                GallerySelectionBar(
-                    selectedCount = viewModel.gallerySelection.ids.size,
-                    allVisibleSelected = viewModel.galleryImages.isNotEmpty() &&
-                        viewModel.galleryImages.all { it.id in viewModel.gallerySelection.ids },
-                    actionRunning = viewModel.isGalleryActionRunning,
-                    onToggleSelectAll = {
-                        if (viewModel.galleryImages.isNotEmpty() &&
-                            viewModel.galleryImages.all { it.id in viewModel.gallerySelection.ids }
-                        ) {
-                            viewModel.clearGallerySelection()
-                        } else {
-                            viewModel.selectAllVisibleGalleryImages()
-                        }
-                    },
-                    onExport = viewModel::exportSelectedGalleryImages,
-                    onDelete = { showDeleteConfirmation = true },
-                    onExit = viewModel::exitGallerySelectionMode
-                )
-            }
-        }
-
-        if (viewModel.availableArchiveTags.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .hazeGlassSurface(shape = RoundedCornerShape(22.dp), elevation = 10.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
-                        "按归档 tag 浏览",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+                        "已选 ${viewModel.gallerySelection.ids.size}",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
                     )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            FilterChip(
-                                selected = viewModel.selectedArchiveTag == null,
-                                onClick = { viewModel.setArchiveTagFilter(null) },
-                                label = { Text("全部") }
-                            )
+                    SmallChip(
+                        label = if (viewModel.galleryImages.isNotEmpty() &&
+                            viewModel.galleryImages.all { it.id in viewModel.gallerySelection.ids }
+                        ) "取消全选" else "全选",
+                        selected = false,
+                        onClick = {
+                            if (viewModel.galleryImages.isNotEmpty() &&
+                                viewModel.galleryImages.all { it.id in viewModel.gallerySelection.ids }
+                            ) viewModel.clearGallerySelection()
+                            else viewModel.selectAllVisibleGalleryImages()
                         }
-                        items(viewModel.availableArchiveTags) { tag ->
-                            FilterChip(
-                                selected = viewModel.selectedArchiveTag.equals(tag, ignoreCase = true),
-                                onClick = { viewModel.setArchiveTagFilter(tag) },
-                                label = { Text(tag) }
-                            )
-                        }
+                    )
+                    IconButton(
+                        onClick = viewModel::exportSelectedGalleryImages,
+                        enabled = viewModel.gallerySelection.ids.isNotEmpty() && !viewModel.isGalleryActionRunning,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = "导出所选", modifier = Modifier.size(19.dp))
+                    }
+                    IconButton(
+                        onClick = { showDeleteConfirmation = true },
+                        enabled = viewModel.gallerySelection.ids.isNotEmpty() && !viewModel.isGalleryActionRunning,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Delete,
+                            contentDescription = "删除所选",
+                            modifier = Modifier.size(19.dp),
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    IconButton(
+                        onClick = viewModel::exitGallerySelectionMode,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = "退出多选", modifier = Modifier.size(19.dp))
                     }
                 }
             }
         }
-
-        if (viewModel.galleryImages.isEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(340.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    EmptyGalleryState()
-                }
-            }
-        } else {
-            gridItems(images, key = { it.id }) { image ->
-                val index = images.indexOf(image)
-                GalleryTile(
-                    image = image,
-                    resolver = resolver,
-                    selectionMode = viewModel.gallerySelectionMode,
-                    selected = image.id in viewModel.gallerySelection.ids,
-                    compact = columnCount >= 3,
-                    // 4 列及以上只显示缩略图，隐藏下方归档 tag 等文字
-                    hideText = columnCount >= 4,
-                    tileHeight = when {
-                        columnCount <= 2 -> 190.dp
-                        columnCount == 3 -> 140.dp
-                        columnCount == 4 -> 110.dp
-                        columnCount <= 6 -> 90.dp
-                        else -> 64.dp
-                    },
-                    onClick = { selectedIndex = index },
-                    onToggleSelection = { viewModel.toggleGallerySelection(image) },
-                    onLongPress = {
-                        if (!viewModel.gallerySelectionMode) viewModel.enterGallerySelectionMode()
-                        if (image.id !in viewModel.gallerySelection.ids) viewModel.toggleGallerySelection(image)
-                    },
-                    onToggleFavorite = { viewModel.toggleFavorite(image) }
-                )
-            }
-        }
-        item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(8.dp)) }
     }
 
     if (selectedIndex in images.indices) {
@@ -524,121 +498,68 @@ private fun GalleryTile(
     onLongPress: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
-    Card(
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(if (compact) 14.dp else 18.dp))
             .combinedClickable(
                 onClick = if (selectionMode) onToggleSelection else onClick,
                 onLongClick = onLongPress
             ),
-        shape = RoundedCornerShape(if (compact) 12.dp else 20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        shape = RoundedCornerShape(if (compact) 14.dp else 18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
     ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(tileHeight)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                LocalImage(
-                    uri = image.localUri,
-                    resolver = resolver,
-                    modifier = Modifier.fillMaxSize()
-                )
-                if (selectionMode) {
-                    // 多列小图时按钮同步缩小，避免小图上顶着大对勾
-                    val checkPadding = if (compact) 4.dp else 8.dp
-                    val checkButtonSize = if (compact) 26.dp else 48.dp
-                    val checkIconSize = if (compact) 16.dp else 24.dp
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(checkPadding),
-                        shape = CircleShape,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.background.copy(alpha = 0.82f)
-                        }
-                    ) {
-                        IconButton(
-                            onClick = onToggleSelection,
-                            modifier = Modifier.size(checkButtonSize)
-                        ) {
-                            Icon(
-                                Icons.Filled.Check,
-                                contentDescription = if (selected) "取消选择" else "选择",
-                                modifier = Modifier.size(checkIconSize),
-                                tint = if (selected) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
-                            )
-                        }
-                    }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(tileHeight)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            LocalImage(
+                uri = image.localUri,
+                resolver = resolver,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (selectionMode) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(if (compact) 5.dp else 8.dp)
+                ) {
+                    GlassOverlayIconButton(
+                        icon = Icons.Filled.Check,
+                        contentDescription = if (selected) "取消选择" else "选择",
+                        active = selected,
+                        activeColor = MaterialTheme.colorScheme.primary,
+                        onClick = onToggleSelection
+                    )
                 }
-                if (!compact) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp),
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.82f)
-                    ) {
-                        IconButton(onClick = onToggleFavorite) {
-                            Icon(
-                                if (image.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                contentDescription = if (image.favorite) "取消收藏" else "收藏",
-                                tint = if (image.favorite) {
-                                    MaterialTheme.colorScheme.secondary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
-                            )
-                        }
-                    }
+            }
+            if (!compact) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                ) {
+                    GlassOverlayIconButton(
+                        icon = if (image.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = if (image.favorite) "取消收藏" else "收藏",
+                        active = image.favorite,
+                        activeColor = MaterialTheme.colorScheme.secondary,
+                        onClick = onToggleFavorite
+                    )
                 }
             }
             if (!hideText) {
-                Column(
-                    modifier = Modifier.padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 6.dp else 11.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 6.dp)
-                ) {
-                    Text(
-                        image.archiveTags.firstOrNull() ?: "未分类",
-                        maxLines = 1,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = if (compact) 12.sp else 14.sp
+                val badgeLabel = image.archiveTags.firstOrNull()
+                    ?: if (image.isSavedToSystemGallery()) "已导出" else null
+                if (badgeLabel != null) {
+                    GlassOverlayChip(
+                        text = badgeLabel,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(if (compact) 5.dp else 8.dp)
                     )
-                    if (!compact) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Filled.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = if (image.isSavedToSystemGallery()) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                            Text(
-                                if (image.isSavedToSystemGallery()) {
-                                    "已导出 ${image.exportCount.coerceAtLeast(1)} 次"
-                                } else {
-                                    "仅存应用图库"
-                                },
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 11.sp,
-                                maxLines = 1
-                            )
-                        }
-                    }
                 }
             }
         }

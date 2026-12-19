@@ -96,6 +96,7 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.22.0")
+    implementation("dev.chrisbanes.haze:haze:1.5.1")
 
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")

@@ -1,227 +1,329 @@
 package cn.sta1n.nai2android
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Collections
-import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.runtime.remember
-import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.flow.collect
+import androidx.compose.ui.zIndex
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import kotlin.math.absoluteValue
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NaiApp(viewModel: NaiViewModel) {
-    val gptViewModel: GptViewModel = viewModel()
     val notificationState = rememberNotificationHostState()
-    // 每个页面独立的可保存状态容器：切走时保存（滚动位置、输入草稿等 rememberSaveable 状态），切回时恢复
     val saveableStateHolder = rememberSaveableStateHolder()
-    // 底部导航视觉顺序（与 AppScreen 枚举顺序不一致，需显式映射页码）
     val tabScreens = remember {
         listOf(
             AppScreen.CREATE,
             AppScreen.GALLERY,
-            AppScreen.PLAYGROUND,
             AppScreen.PRESETS,
             AppScreen.SETTINGS
         )
     }
-    // 内容区横向翻页器：左右滑动切换 Tab，与 viewModel.screen 双向同步
+    val tabLabels = remember { listOf("创作", "图库", "预设", "设置") }
+
     val pagerState = rememberPagerState(
         initialPage = tabScreens.indexOf(viewModel.screen).coerceAtLeast(0),
         pageCount = { tabScreens.size }
     )
-    // 外部切换（点击导航栏 / 页面内部跳转）→ 动画滑动到对应页
+
     LaunchedEffect(viewModel.screen) {
         val target = tabScreens.indexOf(viewModel.screen)
         if (target >= 0 && pagerState.currentPage != target) {
             pagerState.animateScrollToPage(target)
         }
     }
-    // 手势滑动停稳后 → 写回选中状态（保留 GALLERY/PRESETS 的刷新副作用）
-    LaunchedEffect(pagerState.settledPage) {
-        val settled = tabScreens[pagerState.settledPage]
-        if (viewModel.screen != settled) viewModel.selectScreen(settled)
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.collect { page ->
+            val settled = tabScreens.getOrNull(page) ?: return@collect
+            if (viewModel.screen != settled) viewModel.selectScreen(settled)
+        }
     }
+
     LaunchedEffect(Unit) {
         viewModel.notifications.collect { message ->
             notificationState.show(message)
         }
     }
-    Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            // 关闭 Scaffold 的 ime 传导，避免与页面自身 imePadding() 双重叠加产生键盘上方空白
-            contentWindowInsets = WindowInsets(0.dp),
-            topBar = {
-                CenterAlignedTopAppBar(
-                    navigationIcon = {
-                        Surface(
-                            modifier = Modifier.padding(start = 16.dp),
-                            shape = androidx.compose.foundation.shape.CircleShape,
-                            color = androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Icon(
-                                Icons.Filled.AutoAwesome,
-                                contentDescription = null,
-                                tint = androidx.compose.material3.MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(8.dp)
-                            )
+
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val drawerScope = rememberCoroutineScope()
+    val hazeState = remember { HazeState() }
+
+    CompositionLocalProvider(LocalHazeState provides hazeState) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                gesturesEnabled = drawerState.isOpen || viewModel.screen == AppScreen.CREATE,
+                drawerContent = {
+                    AppToolDrawerContent(
+                        viewModel = viewModel,
+                        onSelectScreen = { screen ->
+                            viewModel.selectScreen(screen)
+                            drawerScope.launch { drawerState.close() }
                         }
-                    },
-                    title = {
-                        Text(
-                            // 滑动停稳后标题跟随目标 Tab（切页动画期间保持旧标题）
-                            screenTitle(tabScreens[pagerState.settledPage]),
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
-                        )
-                    },
-                    actions = {
-                        if (viewModel.balance != null) {
-                            Text(
-                                "${viewModel.balance} 点",
-                                color = androidx.compose.material3.MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.padding(end = 16.dp)
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                        containerColor = androidx.compose.material3.MaterialTheme.colorScheme.background
                     )
-                )
-            },
-            bottomBar = {
-                // 键盘弹出时导航栏已被键盘盖住：隐藏它，避免 Scaffold 继续为内容
-                // 保留导航栏高度，在键盘上方形成一条空白占位
-                if (!WindowInsets.isImeVisible) {
-                    NavigationBar(
-                        containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface,
-                        tonalElevation = 0.dp
+                }
+            ) {
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentWindowInsets = WindowInsets(0.dp)
+                ) { paddingValues ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(paddingValues)
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .navigationBarsPadding()
+                            .imePadding()
                     ) {
-                        NavigationItem(AppScreen.CREATE, "创作", Icons.Filled.AutoAwesome, viewModel, Modifier.weight(1f))
-                        NavigationItem(AppScreen.GALLERY, "图库", Icons.Filled.Collections, viewModel, Modifier.weight(1f))
-                        NavigationItem(AppScreen.PLAYGROUND, "GPT", Icons.Filled.Palette, viewModel, Modifier.weight(1f))
-                        NavigationItem(AppScreen.PRESETS, "预设", Icons.Filled.Tune, viewModel, Modifier.weight(1f))
-                        NavigationItem(AppScreen.SETTINGS, "设置", Icons.Filled.Settings, viewModel, Modifier.weight(1f))
+                        CompactTopBar(
+                            tabLabels = tabLabels,
+                            selectedIndex = tabScreens.indexOf(viewModel.screen).coerceAtLeast(0),
+                            indicatorOffsetFraction = pagerState.currentPage + pagerState.currentPageOffsetFraction,
+                            balance = viewModel.balance,
+                            onSelectTab = { index ->
+                                tabScreens.getOrNull(index)?.let(viewModel::selectScreen)
+                            },
+                            onOpenDrawer = { drawerScope.launch { drawerState.open() } }
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .clipToBounds()
+                                .hazeSource(state = hazeState)
+                        ) {
+                            val parentOverscroll = LocalOverscrollConfiguration.current
+                            CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
+                                HorizontalPager(
+                                    state = pagerState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    beyondViewportPageCount = 1
+                                ) { page ->
+                                    CompositionLocalProvider(LocalOverscrollConfiguration provides parentOverscroll) {
+                                        val screen = tabScreens[page]
+                                        val pageOffset = (
+                                            (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                                        ).absoluteValue.coerceIn(0f, 1f)
+
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer {
+                                                    alpha = 1f - (pageOffset * 0.2f)
+                                                    val scale = 1f - (pageOffset * 0.025f)
+                                                    scaleX = scale
+                                                    scaleY = scale
+                                                }
+                                        ) {
+                                            saveableStateHolder.SaveableStateProvider(screen.name) {
+                                                when (screen) {
+                                                    AppScreen.CREATE -> CreateScreen(viewModel, Modifier.fillMaxSize())
+                                                    AppScreen.GALLERY -> GalleryScreen(viewModel, Modifier.fillMaxSize())
+                                                    AppScreen.PRESETS -> PresetsScreen(viewModel, Modifier.fillMaxSize())
+                                                    AppScreen.SETTINGS -> SettingsScreen(viewModel, Modifier.fillMaxSize())
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-        ) { paddingValues ->
-            val contentModifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-            HorizontalPager(
-                state = pagerState,
-                modifier = contentModifier
-            ) { page ->
-                val screen = tabScreens[page]
-                saveableStateHolder.SaveableStateProvider(screen.name) {
-                    when (screen) {
-                        AppScreen.CREATE -> CreateScreen(viewModel, Modifier.fillMaxSize())
-                        AppScreen.GALLERY -> GalleryScreen(viewModel, Modifier.fillMaxSize())
-                        AppScreen.PLAYGROUND -> GptPlaygroundScreen(gptViewModel, Modifier.fillMaxSize())
-                        AppScreen.PRESETS -> PresetsScreen(viewModel, Modifier.fillMaxSize())
-                        AppScreen.SETTINGS -> SettingsScreen(viewModel, Modifier.fillMaxSize())
-                    }
-                }
+
+            NotificationHost(
+                state = notificationState,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .zIndex(1f)
+            )
+        }
+    }
+}
+
+/**
+ * 极简顶栏（对齐 GptImagePlayground）：左侧抽屉按钮 + 分段导航 + 右侧余额徽章。
+ */
+@Composable
+private fun CompactTopBar(
+    tabLabels: List<String>,
+    selectedIndex: Int,
+    indicatorOffsetFraction: Float,
+    balance: Int?,
+    onSelectTab: (Int) -> Unit,
+    onOpenDrawer: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        HeaderIconButton(
+            icon = Icons.Filled.Menu,
+            contentDescription = "打开工具抽屉",
+            onClick = onOpenDrawer
+        )
+        SegmentTabs(
+            options = tabLabels,
+            selectedIndex = selectedIndex,
+            onSelect = onSelectTab,
+            modifier = Modifier.weight(1f),
+            indicatorOffsetFraction = indicatorOffsetFraction
+        )
+        if (balance != null) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer
+            ) {
+                Text(
+                    text = "$balance",
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1
+                )
             }
         }
-        // 顶部通知层：覆盖在 AppBar 之上，新通知从上方滑入、旧的向后堆叠淡出
-        NotificationHost(
-            state = notificationState,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-        )
     }
 }
 
 @Composable
-private fun NavigationItem(
-    screen: AppScreen,
-    label: String,
-    icon: ImageVector,
+private fun AppToolDrawerContent(
     viewModel: NaiViewModel,
-    modifier: Modifier
+    onSelectScreen: (AppScreen) -> Unit
 ) {
-    val selected = viewModel.screen == screen
-    Surface(
-        modifier = modifier
-            .padding(horizontal = 4.dp, vertical = 6.dp)
-            .height(58.dp)
-            .clickable { viewModel.selectScreen(screen) },
-        shape = RoundedCornerShape(18.dp),
-        color = if (selected) {
-            androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer
-        } else {
-            androidx.compose.ui.graphics.Color.Transparent
-        }
+    ModalDrawerSheet(
+        modifier = Modifier.width(288.dp),
+        drawerContainerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(
-                icon,
-                contentDescription = label,
-                tint = if (selected) {
-                    androidx.compose.material3.MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
-                }
-            )
             Text(
-                label,
-                color = if (selected) {
-                    androidx.compose.material3.MaterialTheme.colorScheme.primary
-                } else {
-                    androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                fontSize = 11.sp
+                "Nai2 Studio",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.4).sp
+            )
+            val modelLabel = naiModelDisplayName(viewModel.effectiveModel)
+            val balanceText = viewModel.balance?.let { "$it 点" } ?: "未查询"
+            Text(
+                "模型：$modelLabel\n余额：$balanceText",
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 8.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            )
+
+            val itemColors = NavigationDrawerItemDefaults.colors(
+                selectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                unselectedContainerColor = MaterialTheme.colorScheme.surface
+            )
+
+            NavigationDrawerItem(
+                label = { Text("创作工作台", fontSize = 14.sp) },
+                selected = viewModel.screen == AppScreen.CREATE,
+                onClick = { onSelectScreen(AppScreen.CREATE) },
+                icon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null) },
+                colors = itemColors
+            )
+            NavigationDrawerItem(
+                label = { Text("应用图库", fontSize = 14.sp) },
+                selected = viewModel.screen == AppScreen.GALLERY,
+                onClick = { onSelectScreen(AppScreen.GALLERY) },
+                icon = { Icon(Icons.Filled.Collections, contentDescription = null) },
+                colors = itemColors
+            )
+            NavigationDrawerItem(
+                label = { Text("我的预设", fontSize = 14.sp) },
+                selected = viewModel.screen == AppScreen.PRESETS,
+                onClick = { onSelectScreen(AppScreen.PRESETS) },
+                icon = { Icon(Icons.Filled.Tune, contentDescription = null) },
+                colors = itemColors
+            )
+            NavigationDrawerItem(
+                label = { Text("连接与外观", fontSize = 14.sp) },
+                selected = viewModel.screen == AppScreen.SETTINGS,
+                onClick = { onSelectScreen(AppScreen.SETTINGS) },
+                icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                colors = itemColors
             )
         }
     }
-}
-
-private fun screenTitle(screen: AppScreen): String = when (screen) {
-    AppScreen.CREATE -> "Nai2 Studio"
-    AppScreen.GALLERY -> "应用图库"
-    AppScreen.PLAYGROUND -> "GPT Image"
-    AppScreen.PRESETS -> "我的预设"
-    AppScreen.SETTINGS -> "连接设置"
 }

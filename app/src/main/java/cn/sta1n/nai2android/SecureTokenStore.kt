@@ -92,10 +92,31 @@ class AppSettingsStore(context: Context) {
             preferences.edit().putString(SELECTED_MODEL_KEY, value).apply()
         }
 
+    var themeMode: String
+        get() = preferences.getString(THEME_MODE_KEY, THEME_MODE_SYSTEM) ?: THEME_MODE_SYSTEM
+        set(value) {
+            preferences.edit().putString(THEME_MODE_KEY, value).apply()
+        }
+
+    var oledPureBlack: Boolean
+        get() = preferences.getBoolean(OLED_PURE_BLACK_KEY, false)
+        set(value) {
+            preferences.edit().putBoolean(OLED_PURE_BLACK_KEY, value).apply()
+        }
+
+    var colorPreset: String
+        get() = preferences.getString(COLOR_PRESET_KEY, THEME_PRESET_STUDIO) ?: THEME_PRESET_STUDIO
+        set(value) {
+            preferences.edit().putString(COLOR_PRESET_KEY, value).apply()
+        }
+
     private companion object {
         const val PREFERENCES = "nai2android_app_settings"
         const val BASE_URL_KEY = "base_url"
         const val SELECTED_MODEL_KEY = "selected_model"
+        const val THEME_MODE_KEY = "theme_mode"
+        const val OLED_PURE_BLACK_KEY = "oled_pure_black"
+        const val COLOR_PRESET_KEY = "color_preset"
     }
 }
 

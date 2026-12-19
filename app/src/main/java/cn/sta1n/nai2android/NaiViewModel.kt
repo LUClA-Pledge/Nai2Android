@@ -32,7 +32,6 @@ enum class AppScreen {
     CREATE,
     GALLERY,
     PRESETS,
-    PLAYGROUND,
     SETTINGS
 }
 
@@ -98,20 +97,33 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var isGalleryActionRunning by mutableStateOf(false)
         private set
-    var stylePresets by mutableStateOf<List<StylePreset>>(emptyList())
-        private set
-    var isStyleLibraryLoading by mutableStateOf(false)
-        private set
-    /** 原网页已删除的风格 id（本地缓存中仍有，但远端列表已不含） */
-    var styleIdsMissingOnRemote by mutableStateOf<Set<Int>>(emptySet())
-        private set
-    /** 本次启动刷新发现的新增风格 id（仅本次会话高亮） */
-    var newlyAddedStyleIds by mutableStateOf<Set<Int>>(emptySet())
-        private set
 
     /** 首页选择的生图模型；空串表示跟随服务端默认模型 */
     var selectedModel by mutableStateOf(settingsStore.selectedModel)
         private set
+
+    /** 主题外观设置 */
+    var themeMode by mutableStateOf(settingsStore.themeMode)
+        private set
+    var oledPureBlack by mutableStateOf(settingsStore.oledPureBlack)
+        private set
+    var colorPreset by mutableStateOf(settingsStore.colorPreset)
+        private set
+
+    fun updateThemeMode(mode: String) {
+        themeMode = mode
+        settingsStore.themeMode = mode
+    }
+
+    fun updateOledPureBlack(enabled: Boolean) {
+        oledPureBlack = enabled
+        settingsStore.oledPureBlack = enabled
+    }
+
+    fun updateColorPreset(preset: String) {
+        colorPreset = preset
+        settingsStore.colorPreset = preset
+    }
 
     /** 实际提交使用的模型：手动选择优先，否则用服务端默认（未知默认值回退 V4.5，与网页端一致） */
     val effectiveModel: String
@@ -196,7 +208,6 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             loadLocalData()
             loadServiceSettings()
-            loadStyleLibrary()
             if (accessToken.isNotBlank()) refreshBalance()
         }
         refreshLlmConversations()
@@ -730,79 +741,6 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
         statusMessage = "已将提示词、归档tag和生成参数复用到创作页"
     }
 
-    fun loadStyleLibrary() {
-        if (isStyleLibraryLoading) return
-        viewModelScope.launch {
-            isStyleLibraryLoading = true
-            val context = getApplication<Application>()
-            val removedIds = withContext(Dispatchers.IO) {
-                StyleLibraryClient.loadManuallyRemovedIds(context)
-            }
-            val local = withContext(Dispatchers.IO) { StyleLibraryClient.loadFromLocal(context) }
-                .filter { it.id !in removedIds }
-            if (local.isNotEmpty()) stylePresets = local
-
-            val remote = StyleLibraryClient.fetchStyles()
-            if (remote.isNotEmpty()) {
-                val remoteIds = remote.map { it.id }.toSet()
-                // 原网页已删除：本地缓存中仍有、远端列表已不含（保留展示并标记，可手动移除）
-                styleIdsMissingOnRemote = local.map { it.id }.toSet() - remoteIds
-
-                // 新增高亮：远端有、上次刷新基线（seen）里没有的。seen 为空说明还没有基线
-                // （全新安装或老版本升级后首次启动），本次不高亮，从下次启动开始记录增量
-                val seenIds = withContext(Dispatchers.IO) { StyleLibraryClient.loadSeenStyleIds(context) }
-                newlyAddedStyleIds = if (seenIds.isEmpty()) {
-                    emptySet()
-                } else {
-                    remoteIds - seenIds
-                }
-                withContext(Dispatchers.IO) { StyleLibraryClient.saveSeenStyleIds(context, remoteIds) }
-                if (newlyAddedStyleIds.isNotEmpty()) {
-                    statusMessage = "风格库新增 ${newlyAddedStyleIds.size} 个风格，已在首页高亮"
-                }
-
-                // 合并：保持本地顺序（旧在前），追加远端新风格；手动删除过的不复活
-                val localIds = local.map { it.id }.toSet()
-                val merged = local + remote.filter { it.id !in localIds && it.id !in removedIds }
-                stylePresets = merged
-                withContext(Dispatchers.IO) { StyleLibraryClient.saveToLocal(context, merged) }
-            }
-            isStyleLibraryLoading = false
-        }
-    }
-
-    /** 手动从风格库移除某个风格：本地缓存删除并记录 id，之后同步不会再加回 */
-    fun removeStylePreset(style: StylePreset) {
-        val context = getApplication<Application>()
-        viewModelScope.launch {
-            val remaining = stylePresets.filterNot { it.id == style.id }
-            stylePresets = remaining
-            styleIdsMissingOnRemote = styleIdsMissingOnRemote - style.id
-            newlyAddedStyleIds = newlyAddedStyleIds - style.id
-            withContext(Dispatchers.IO) {
-                StyleLibraryClient.addManuallyRemovedId(context, style.id)
-                StyleLibraryClient.saveToLocal(context, remaining)
-            }
-            statusMessage = "已从风格库移除「${style.name}」，刷新后不会自动恢复"
-        }
-    }
-
-    fun applyStylePreset(style: StylePreset) {
-        form = form.copy(
-            artist = style.artistPrompt,
-            negativePrompt = style.negativePrompt,
-            steps = style.steps,
-            scale = style.scale,
-            cfg = style.cfg,
-            sampler = style.sampler,
-            presetName = ""
-        )
-        if (style.positivePrompt.isNotBlank() && style.positivePrompt != "随便") {
-            form = form.copy(characterTags = style.positivePrompt)
-        }
-        statusMessage = "已套用风格：${style.name}"
-    }
-
     /** 切换首页生图模型（持久化；空串表示恢复跟随服务端默认） */
     fun selectModel(model: String) {
         selectedModel = model
@@ -1314,7 +1252,7 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
         return buildString {
             append(head)
             append("\n\n当前生图表单以 get_generation_form 工具返回为准（修改用 update_generation_form），生图前建议先调用 get_generation_form 确认当前配置。\n")
-            append("\n可用内置工具：get_generation_form（查当前表单）、update_generation_form（改表单）、generate_images（按当前表单生图）、list_gallery_images（列图库，分页）、get_gallery_image（按 id 读单张图完整信息）、set_archive_tags（改已有图片的归档 tag）、list_presets（列预设）、list_styles（列样式库）、get_style（读单个样式完整参数）、get_generation_status（查生成任务进度）、list_skills（列技能）、read_skill（读技能内容）。\n")
+            append("\n可用内置工具：get_generation_form（查当前表单）、update_generation_form（改表单）、generate_images（按当前表单生图）、list_gallery_images（列图库，分页）、get_gallery_image（按 id 读单张图完整信息）、set_archive_tags（改已有图片的归档 tag）、list_presets（列预设）、get_generation_status（查生成任务进度）、list_skills（列技能）、read_skill（读技能内容）。\n")
             append("\n归档 tag 规则：归档 tag 仅用于图库内部分类，不影响生图参数。复刻/原样重绘某张图时，调用 generate_images 前必须把归档 tag 设为被复刻图的归档 tag（同系列方便分类）；除此之外（常规生图、参考某图做修改等）不得自主修改归档 tag。修改已有图片的归档 tag（set_archive_tags）仅限用户明确指示。\n")
             if (skillNames.isNotEmpty()) {
                 append("技能库（${skillNames.joinToString("、")}）：结合当前任务，用 read_skill 按需读取相关技能后执行（多文件技能可用 read_skill 的 path 参数读取子文件）。\n")
@@ -1362,8 +1300,6 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
                 call.name == "read_skill" -> executeReadSkill(args)
                 call.name == "get_generation_form" -> executeGetGenerationForm()
                 call.name == "list_presets" -> executeListPresets()
-                call.name == "list_styles" -> executeListStyles()
-                call.name == "get_style" -> executeGetStyle(args)
                 call.name == "get_generation_status" -> executeGetGenerationStatus()
                 call.name.startsWith("mcp_") -> executeMcpTool(call.name, args)
                 else -> """{"error": "未知工具 ${call.name}"}"""
@@ -1559,35 +1495,6 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
                 .put("negativePrompt", preset.negativePrompt))
         }
         return JSONObject().put("presets", arr).put("total", arr.length()).toString()
-    }
-
-    private fun executeListStyles(): String {
-        val arr = JSONArray()
-        stylePresets.forEach { style ->
-            arr.put(JSONObject().put("id", style.id).put("name", style.name))
-        }
-        return JSONObject().put("styles", arr).put("total", arr.length()).toString()
-    }
-
-    private fun executeGetStyle(args: JSONObject): String {
-        if (!args.has("styleId")) return """{"error": "缺少 styleId"}"""
-        val styleId = args.optInt("styleId", -1)
-        val style = stylePresets.firstOrNull { it.id == styleId }
-            ?: return """{"error": "找不到 id 为 $styleId 的样式（可用 list_styles 查看）"}"""
-        return JSONObject()
-            .put("id", style.id)
-            .put("name", style.name)
-            .put("artistPrompt", style.artistPrompt)
-            .put("positivePrompt", style.positivePrompt)
-            .put("negativePrompt", style.negativePrompt)
-            .put("steps", style.steps)
-            .put("scale", style.scale)
-            .put("cfg", style.cfg)
-            .put("sampler", style.sampler)
-            .put("tags", JSONObject().apply {
-                style.tags.forEach { (key, values) -> put(key, JSONArray(values)) }
-            })
-            .toString()
     }
 
     private fun executeGetGenerationStatus(): String {
@@ -1884,8 +1791,91 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun loadLocalData() {
+        migrateLegacyGptHistoryIfNeeded()
         presets = withContext(Dispatchers.IO) { database.listPresets() }
         loadGallery()
+    }
+
+    /**
+     * 将旧版 GPT 生图历史（filesDir/gpt-history/index.json）一次性合并到总图库，
+     * 自动打上 [GPT_ARCHIVE_TAG]（"GPT生成"）tag，并将图片文件复制到 gallery 目录统一管理。
+     */
+    private suspend fun migrateLegacyGptHistoryIfNeeded() = withContext(Dispatchers.IO) {
+        val context = getApplication<Application>()
+        val gptDir = java.io.File(context.filesDir, "gpt-history")
+        val indexFile = java.io.File(gptDir, "index.json")
+        if (!indexFile.exists() || !indexFile.isFile) return@withContext
+
+        val galleryDir = java.io.File(context.filesDir, "gallery").apply { mkdirs() }
+        var migratedCount = 0
+        runCatching {
+            val arr = JSONArray(indexFile.readText())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val recordId = obj.optString("id").trim().ifBlank { UUID.randomUUID().toString() }
+                val prompt = obj.optString("prompt")
+                val size = obj.optString("size")
+                val quality = obj.optString("quality")
+                val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+
+                val rawTags = mutableListOf<String>()
+                val tagArray = obj.optJSONArray("archiveTags")
+                if (tagArray != null) {
+                    for (t in 0 until tagArray.length()) {
+                        tagArray.optString(t).trim().takeIf(String::isNotEmpty)?.let(rawTags::add)
+                    }
+                }
+                if (rawTags.none { it.equals(GPT_ARCHIVE_TAG, ignoreCase = true) }) {
+                    rawTags.add(0, GPT_ARCHIVE_TAG)
+                }
+                val finalTags = rawTags.distinctBy { it.lowercase(Locale.ROOT) }
+
+                val images = obj.optJSONArray("imagePaths") ?: continue
+                for (j in 0 until images.length()) {
+                    val rawPath = images.optString(j).trim()
+                    if (rawPath.isBlank()) continue
+                    val sourceFile = java.io.File(rawPath).let { candidate ->
+                        if (candidate.exists()) candidate
+                        else java.io.File(gptDir, candidate.name)
+                    }
+                    if (!sourceFile.exists() || !sourceFile.isFile) continue
+
+                    val ext = sourceFile.extension.ifBlank { "png" }
+                    val safeRecordId = recordId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    val targetFile = java.io.File(galleryDir, "gpt_${safeRecordId}_$j.$ext")
+                    if (!targetFile.exists()) {
+                        runCatching { sourceFile.copyTo(targetFile, overwrite = false) }
+                    }
+                    val uriFile = if (targetFile.exists()) targetFile else sourceFile
+                    val record = ImageRecord(
+                        id = "gpt_${recordId}_$j",
+                        localUri = Uri.fromFile(uriFile).toString(),
+                        createdAt = createdAt + j,
+                        prompt = prompt,
+                        archiveTags = finalTags,
+                        artist = "",
+                        negativePrompt = "",
+                        presetName = GPT_ARCHIVE_TAG,
+                        favorite = false,
+                        savedToDevice = false,
+                        exportCount = 0,
+                        generation = GenerationMetadata(
+                            model = "GPT Image",
+                            size = size,
+                            sampler = quality
+                        )
+                    )
+                    database.insertImage(record)
+                    migratedCount++
+                }
+            }
+            val migratedMarker = java.io.File(gptDir, "index.json.migrated")
+            if (migratedMarker.exists()) migratedMarker.delete()
+            indexFile.renameTo(migratedMarker)
+        }
+        if (migratedCount > 0) {
+            statusMessage = "已将 $migratedCount 张原 GPT 图片合并到总图库（tag：$GPT_ARCHIVE_TAG）"
+        }
     }
 
     private suspend fun loadGallery() {
@@ -1906,7 +1896,10 @@ class NaiViewModel(application: Application) : AndroidViewModel(application) {
             allGalleryImages.filter { image ->
                 (!favoriteOnly || image.favorite) &&
                     (selectedArchiveTag == null || image.matchesArchiveTag(selectedArchiveTag!!)) &&
-                    (query.isBlank() || image.id.contains(query, ignoreCase = true))
+                    (query.isBlank() ||
+                        image.id.contains(query, ignoreCase = true) ||
+                        image.prompt.contains(query, ignoreCase = true) ||
+                        image.archiveTags.any { it.contains(query, ignoreCase = true) })
             },
             sortOrder
         )
@@ -2082,26 +2075,6 @@ private val LLM_BUILTIN_TOOLS = listOf(
             put("type", "object")
             put("properties", JSONObject())
             put("required", JSONArray())
-        }
-    ),
-    LlmToolDefinition(
-        name = "list_styles",
-        description = "列出样式库的摘要（id 与名称，不含详细参数）。样式库可能上百条，先列摘要，需要具体某个样式的完整参数时用 get_style。",
-        parameters = JSONObject().apply {
-            put("type", "object")
-            put("properties", JSONObject())
-            put("required", JSONArray())
-        }
-    ),
-    LlmToolDefinition(
-        name = "get_style",
-        description = "按 id 读取单个样式的完整内容（artistPrompt、positivePrompt、negativePrompt、步数、Scale、CFG、采样器、tags）。用户提到某个样式时，用 list_styles 找到 id 后调用本工具获取参数，再通过 update_generation_form 套用到表单。",
-        parameters = JSONObject().apply {
-            put("type", "object")
-            put("properties", JSONObject().apply {
-                put("styleId", JSONObject().put("type", "integer").put("description", "样式 id（来自 list_styles）"))
-            })
-            put("required", JSONArray().put("styleId"))
         }
     ),
     LlmToolDefinition(
